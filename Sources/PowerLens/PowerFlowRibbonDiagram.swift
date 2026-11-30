@@ -275,9 +275,12 @@ private struct FlowLights: NSViewRepresentable {
 /// head. Every glint runs on one clock, so a split leaves the charger together
 /// and a merge reaches the Mac together.
 ///
-/// Each copy is one layer holding that copy of every glint, flattened before
-/// its opacity applies. Where strands overlap, as a split leaves the charger,
-/// the glints then read as one light instead of doubling up.
+/// Each copy is one layer holding that copy of every glint. While strands
+/// share a stretch, as a split leaves the charger, each copy is flattened
+/// before its opacity applies, so the glints read as one light instead of
+/// doubling up. Flattening costs the render server an offscreen pass per copy
+/// on every frame, so it stays off when no strands overlap, and the lap's
+/// fade multiplies into each copy rather than flattening them all again.
 final class FlowLightsView: NSView {
     private static let period: CFTimeInterval = 2.6
     /// Fraction of the curve each copy covers, with its opacity.
@@ -298,12 +301,12 @@ final class FlowLightsView: NSView {
         copies = ([Self.haloOpacity] + Self.trails.map(\.opacity)).map { opacity in
             let layer = CALayer()
             layer.opacity = opacity
-            layer.allowsGroupOpacity = true
+            layer.allowsGroupOpacity = false
             return layer
         }
         super.init(frame: .zero)
         wantsLayer = true
-        lights.allowsGroupOpacity = true
+        lights.allowsGroupOpacity = false
         copies.forEach(lights.addSublayer)
     }
 
@@ -364,6 +367,10 @@ final class FlowLightsView: NSView {
                 return stroke
             }
         }
+
+        let overlaps = Set(ribbons.map(\.from)).count < ribbons.count
+            || Set(ribbons.map(\.to)).count < ribbons.count
+        copies.forEach { $0.allowsGroupOpacity = overlaps }
 
         if strokes.isEmpty {
             lights.removeFromSuperlayer()
