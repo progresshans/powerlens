@@ -85,8 +85,8 @@ struct PowerStateTracker: Sendable {
     private var lastTimestamp: Date?
     private var lastAvailablePolicy: ObservedChargingPolicyStatus?
     private var unavailableSince: Date?
-    /// When macOS stopped answering whether Optimized Battery Charging is
-    /// engaged under the same limit, while the limit itself was still read.
+    /// When the answer to whether Optimized Battery Charging is engaged was
+    /// first lost, by either kind of read failure.
     private var optimizedChargingUnknownSince: Date?
     private var policyIdentity: PolicyIdentity?
     private var stableManagedState: ManagedChargingState?
@@ -213,7 +213,18 @@ struct PowerStateTracker: Sendable {
         return timestamp
     }
 
-    private mutating func resolveEffectivePolicy(
+    /// The charging policy to explain this sample with. Short read failures
+    /// keep the last readable answers for `unavailablePolicyGrace`:
+    ///
+    /// - When nothing could be read, the whole policy holds, timed from that
+    ///   failure.
+    /// - When the limit was read without whether Optimized Battery Charging
+    ///   is engaged, the last answer for the same limit holds.
+    ///
+    /// That answer has one clock for both kinds of failure, started by the
+    /// first failure that lost it, so failures that alternate between the
+    /// two kinds cannot stretch it. Internal so tests can follow each step.
+    mutating func resolveEffectivePolicy(
         _ observedPolicy: ObservedChargingPolicyStatus?,
         at timestamp: Date
     ) -> ObservedChargingPolicyStatus? {
@@ -226,24 +237,16 @@ struct PowerStateTracker: Sendable {
 
         switch observedPolicy {
         case let .manualLimit(targetPercent, nil):
-            // The limit was read but not whether optimized charging is
-            // engaged. Keep the last answer for the same limit through the same
-            // grace as an unreadable policy, so one failed query cannot flash
-            // the shortfall caution or restart a confirmation.
+            // One failed query must not flash the shortfall caution or
+            // restart a confirmation.
             unavailableSince = nil
-            if case let .manualLimit(lastTarget, lastEngaged?)? = lastAvailablePolicy,
+            markOptimizedChargingUnknown(at: timestamp)
+            if case let .manualLimit(lastTarget, _?)? = lastAvailablePolicy,
                lastTarget == targetPercent {
-                if optimizedChargingUnknownSince == nil {
-                    optimizedChargingUnknownSince = timestamp
-                }
-                if let optimizedChargingUnknownSince,
-                   elapsed(from: optimizedChargingUnknownSince, to: timestamp)
-                    <= configuration.unavailablePolicyGrace {
-                    return .manualLimit(
-                        targetPercent: targetPercent,
-                        optimizedChargingEngaged: lastEngaged
-                    )
-                }
+                return withinOptimizedChargingGrace(
+                    lastAvailablePolicy,
+                    at: timestamp
+                )
             }
             lastAvailablePolicy = observedPolicy
             return observedPolicy
@@ -256,14 +259,43 @@ struct PowerStateTracker: Sendable {
             if unavailableSince == nil {
                 unavailableSince = timestamp
             }
+            markOptimizedChargingUnknown(at: timestamp)
             guard let unavailableSince,
                   elapsed(from: unavailableSince, to: timestamp)
                     <= configuration.unavailablePolicyGrace else {
                 lastAvailablePolicy = nil
                 return nil
             }
-            return lastAvailablePolicy
+            return withinOptimizedChargingGrace(
+                lastAvailablePolicy,
+                at: timestamp
+            )
         }
+    }
+
+    private mutating func markOptimizedChargingUnknown(at timestamp: Date) {
+        if optimizedChargingUnknownSince == nil {
+            optimizedChargingUnknownSince = timestamp
+        }
+    }
+
+    /// The policy as it was, or the same limit without its optimized
+    /// charging answer once that answer has been missing for longer than
+    /// the grace.
+    private func withinOptimizedChargingGrace(
+        _ policy: ObservedChargingPolicyStatus?,
+        at timestamp: Date
+    ) -> ObservedChargingPolicyStatus? {
+        guard case let .manualLimit(targetPercent, _?)? = policy,
+              let optimizedChargingUnknownSince,
+              elapsed(from: optimizedChargingUnknownSince, to: timestamp)
+                > configuration.unavailablePolicyGrace else {
+            return policy
+        }
+        return .manualLimit(
+            targetPercent: targetPercent,
+            optimizedChargingEngaged: nil
+        )
     }
 
     private mutating func updatePolicyIdentity(
