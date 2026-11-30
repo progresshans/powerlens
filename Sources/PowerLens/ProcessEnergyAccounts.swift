@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import OSLog
 
 /// Running energy totals for one accounting unit, in nanojoules. A unit is a
 /// resource coalition, the group macOS forms from an app and everything
@@ -55,10 +56,10 @@ struct CoalitionResourceUsage: Equatable, Sendable {
     /// call are the ones the kernel did not write.
     static let unfilled = UInt64.max
 
-    static let cpuTimeWord = 3 // cpu_time, Mach time units
     static let cpuEnergyWord = 11 // energy
     static let energyBilledToMeWord = 20 // energy_billed_to_me
     static let energyBilledToOthersWord = 21 // energy_billed_to_others
+    static let qosClassCountWord = 23 // cpu_time_eqos_len
     static let neuralEngineEnergyWord = 39 // ane_energy_nj
     static let physicalFootprintWord = 40 // phys_footprint, bytes
     static let gpuEnergyWord = 41 // gpu_energy_nj
@@ -66,9 +67,12 @@ struct CoalitionResourceUsage: Equatable, Sendable {
     static let gpuEnergyBilledToOthersWord = 43 // gpu_energy_nj_billed_to_others
     /// A kernel that writes fewer words lays the struct out differently.
     static let requiredWords = gpuEnergyBilledToOthersWord + 1
+    /// The kernel writes how many entries `cpu_time_eqos` has just before
+    /// the array. The words after the array sit where this reads them only
+    /// while it has this many, and a word that moved here would not hold
+    /// this number.
+    static let qosClassCount: UInt64 = 7
 
-    /// CPU time of every task the coalition has had, in Mach time units.
-    let cpuTime: UInt64
     /// CPU energy alone, which `proc_pid_rusage` also reports per process.
     let cpuEnergy: UInt64
     /// The coalition's live processes' footprints added together.
@@ -77,11 +81,11 @@ struct CoalitionResourceUsage: Equatable, Sendable {
 
     init?(words: [UInt64]) {
         let written = (words.lastIndex { $0 != Self.unfilled } ?? -1) + 1
-        guard written >= Self.requiredWords else {
+        guard written >= Self.requiredWords,
+              words[Self.qosClassCountWord] == Self.qosClassCount else {
             return nil
         }
 
-        cpuTime = words[Self.cpuTimeWord]
         cpuEnergy = words[Self.cpuEnergyWord]
         physicalFootprint = words[Self.physicalFootprintWord]
         energy = ProcessEnergyAccount.Energy(
@@ -96,11 +100,15 @@ struct CoalitionResourceUsage: Equatable, Sendable {
     /// Whether these totals can contain a member process's own public
     /// counters, read just before them. A struct that grew in the middle
     /// would move the fields this reads, and what lands in their place would
-    /// rarely cover the member's CPU time, CPU energy and memory at once.
-    /// Memory can shrink between the two reads, so it gets half its size.
+    /// rarely cover the member's CPU energy and memory at once. Memory can
+    /// shrink between the two reads, so it gets half its size.
+    ///
+    /// CPU time is left out on purpose. The kernel keeps a coalition's in a
+    /// ledger that trails the per-process counter by a few milliseconds, so
+    /// an app alone in its coalition, as PowerLens is when launched normally,
+    /// would never pass.
     func canContain(member usage: rusage_info_v6) -> Bool {
-        cpuTime >= usage.ri_user_time &+ usage.ri_system_time
-            && cpuEnergy >= usage.ri_energy_nj
+        cpuEnergy >= usage.ri_energy_nj
             && physicalFootprint >= usage.ri_phys_footprint / 2
     }
 }
@@ -109,10 +117,11 @@ struct CoalitionResourceUsage: Equatable, Sendable {
 ///
 /// macOS keeps CPU, GPU and Neural Engine energy for each resource coalition,
 /// the grouping Activity Monitor uses. The two kernel interfaces that report
-/// them are present in macOS but not in its SDK, so their layout is checked
-/// once against this process's own public counters. When the check fails or
-/// the interfaces are missing, per-process CPU energy from `proc_pid_rusage`
-/// is read instead, grouped by app bundle.
+/// them are present in macOS but not in its SDK, so every read checks the
+/// struct's shape, and the totals are checked once against this process's
+/// own public counters. When a check fails or the interfaces are missing,
+/// per-process CPU energy from `proc_pid_rusage` is read instead, grouped by
+/// app bundle.
 enum ProcessEnergyAccounts {
     static func capture() -> [ProcessEnergyAccount] {
         let pids = runningPIDs()
@@ -122,6 +131,11 @@ enum ProcessEnergyAccounts {
         return processAccounts(pids: pids)
     }
 
+    private static let logger = Logger(
+        subsystem: "com.progresshans.powerlens",
+        category: "ProcessEnergy"
+    )
+
     /// Whether coalition totals can be read and hold what their names say
     /// on this macOS.
     static let coalitionsAreUsable: Bool = {
@@ -130,10 +144,13 @@ enum ProcessEnergyAccounts {
         // cannot be lower.
         guard let own = rusage(pid: pid),
               let coalition = resourceCoalition(of: pid),
-              case .usage(let usage) = resourceUsage(of: coalition) else {
+              case .usage(let usage) = resourceUsage(of: coalition),
+              usage.canContain(member: own) else {
+            logger.notice("Coalition energy totals are not usable on this macOS; ranking apps by per-process CPU energy")
             return false
         }
-        return usage.canContain(member: own)
+        logger.info("Ranking apps by coalition energy")
+        return true
     }()
 
     // MARK: - Coalitions

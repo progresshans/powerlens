@@ -170,14 +170,11 @@ struct ProcessEnergySamplerTests {
     func coalitionUsageReadsTheEnergyWords() throws {
         // macOS 27 writes 50 words. Each holds its position plus 1,000, so
         // a word read from the wrong place shows.
-        var words = [UInt64](repeating: CoalitionResourceUsage.unfilled, count: CoalitionResourceUsage.bufferWords)
-        for index in 0..<50 {
-            words[index] = 1_000 + UInt64(index)
-        }
+        var words = coalitionWords(written: 50) { 1_000 + UInt64($0) }
+        words[CoalitionResourceUsage.qosClassCountWord] = CoalitionResourceUsage.qosClassCount
 
         let usage = try #require(CoalitionResourceUsage(words: words))
 
-        #expect(usage.cpuTime == 1_003)
         #expect(usage.cpuEnergy == 1_011)
         #expect(usage.physicalFootprint == 1_040)
         #expect(usage.energy == ProcessEnergyAccount.Energy(
@@ -189,38 +186,48 @@ struct ProcessEnergySamplerTests {
 
     @Test(arguments: [43, 44])
     func aShorterCoalitionStructIsNotTrusted(writtenWords: Int) {
-        var words = [UInt64](repeating: CoalitionResourceUsage.unfilled, count: CoalitionResourceUsage.bufferWords)
-        for index in 0..<writtenWords {
-            words[index] = 0
-        }
+        var words = coalitionWords(written: writtenWords) { _ in 0 }
+        words[CoalitionResourceUsage.qosClassCountWord] = CoalitionResourceUsage.qosClassCount
 
         #expect((CoalitionResourceUsage(words: words) != nil) == (writtenWords == 44))
+    }
+
+    @Test(arguments: [0, 6, 8, 1_023] as [UInt64])
+    func aStructWithADifferentQoSClassCountIsNotTrusted(count: UInt64) {
+        // The words after the per-QoS array sit elsewhere, or another word
+        // has moved to where the count was.
+        var words = coalitionWords(written: 50) { 1_000 + UInt64($0) }
+        words[CoalitionResourceUsage.qosClassCountWord] = count
+
+        #expect(CoalitionResourceUsage(words: words) == nil)
     }
 
     @Test
     func coalitionTotalsMustContainTheProcessThatReadThem() throws {
         var member = rusage_info_v6()
-        member.ri_user_time = 600
-        member.ri_system_time = 400
+        member.ri_user_time = 474_648
         member.ri_energy_nj = 5_000
         member.ri_phys_footprint = 80_000_000
 
-        func usage(cpuTime: UInt64, cpuEnergy: UInt64, footprint: UInt64) throws -> CoalitionResourceUsage {
-            var words = [UInt64](repeating: 0, count: CoalitionResourceUsage.requiredWords)
-            words[CoalitionResourceUsage.cpuTimeWord] = cpuTime
+        func usage(cpuEnergy: UInt64, footprint: UInt64) throws -> CoalitionResourceUsage {
+            var words = coalitionWords(written: CoalitionResourceUsage.requiredWords) { _ in 0 }
+            words[CoalitionResourceUsage.qosClassCountWord] = CoalitionResourceUsage.qosClassCount
+            // cpu_time, as read for a probe app alone in its coalition: less
+            // than the 474,648 the process itself reported just before.
+            words[3] = 265_104
             words[CoalitionResourceUsage.cpuEnergyWord] = cpuEnergy
             words[CoalitionResourceUsage.physicalFootprintWord] = footprint
             return try #require(CoalitionResourceUsage(words: words))
         }
 
-        #expect(try usage(cpuTime: 1_000, cpuEnergy: 5_000, footprint: 80_000_000).canContain(member: member))
+        // An app alone in its coalition: the totals are its own.
+        #expect(try usage(cpuEnergy: 5_000, footprint: 80_000_000).canContain(member: member))
         // Other members add to every total, and the process's memory can
         // shrink a little between the two reads.
-        #expect(try usage(cpuTime: 9_000, cpuEnergy: 70_000, footprint: 60_000_000).canContain(member: member))
+        #expect(try usage(cpuEnergy: 70_000, footprint: 60_000_000).canContain(member: member))
         // Words that moved hold counters that cannot cover the process alone.
-        #expect(try !usage(cpuTime: 999, cpuEnergy: 5_000, footprint: 80_000_000).canContain(member: member))
-        #expect(try !usage(cpuTime: 1_000, cpuEnergy: 4_999, footprint: 80_000_000).canContain(member: member))
-        #expect(try !usage(cpuTime: 1_000, cpuEnergy: 5_000, footprint: 0).canContain(member: member))
+        #expect(try !usage(cpuEnergy: 4_999, footprint: 80_000_000).canContain(member: member))
+        #expect(try !usage(cpuEnergy: 5_000, footprint: 0).canContain(member: member))
     }
 
     // MARK: - This Mac
@@ -284,6 +291,15 @@ struct ProcessEnergySamplerTests {
         )
         _ = await sampler.sample(now: start)
         return await sampler.sample(now: start.addingTimeInterval(10))
+    }
+
+    /// A buffer as the kernel leaves it after writing `written` words.
+    private func coalitionWords(written: Int, value: (Int) -> UInt64) -> [UInt64] {
+        var words = [UInt64](repeating: CoalitionResourceUsage.unfilled, count: CoalitionResourceUsage.bufferWords)
+        for index in 0..<written {
+            words[index] = value(index)
+        }
+        return words
     }
 
     private func account(
