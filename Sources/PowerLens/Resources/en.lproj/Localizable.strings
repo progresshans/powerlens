@@ -3,6 +3,12 @@
 "language.english" = "English";
 "language.korean" = "한국어";
 
+"appearance.title" = "Appearance";
+"appearance.detail" = "The menu bar icon follows the menu bar's appearance";
+"appearance.system" = "System";
+"appearance.light" = "Light";
+"appearance.dark" = "Dark";
+
 "dockIcon.title" = "Dock Icon";
 "dockIcon.toggle" = "Show in Dock";
 "dockIcon.mode.accessory" = "PowerLens behaves like a menu bar utility.";

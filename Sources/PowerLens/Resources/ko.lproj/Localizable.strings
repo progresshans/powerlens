@@ -3,6 +3,12 @@
 "language.english" = "English";
 "language.korean" = "한국어";
 
+"appearance.title" = "모양";
+"appearance.detail" = "메뉴 막대 아이콘은 메뉴 막대 모양을 따라가요";
+"appearance.system" = "시스템";
+"appearance.light" = "밝게";
+"appearance.dark" = "어둡게";
+
 "dockIcon.title" = "Dock 아이콘";
 "dockIcon.toggle" = "Dock에도 보이기";
 "dockIcon.mode.accessory" = "메뉴 막대에서만 보여요.";

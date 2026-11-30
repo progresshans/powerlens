@@ -6,9 +6,18 @@ PowerLens uses `0.x` versioning until the first stable `1.0` release.
 
 ## [Unreleased]
 
+### Added
+
+- Settings > General has an Appearance option: System, Light, or Dark. It applies to the Dashboard, Settings, and the popover; the menu bar icon still follows the menu bar.
+
+### Changed
+
+- The power flow now starts or ends its strands on one line even when the labels differ in width. Where strands split or meet, the shared stretch is drawn as one strand instead of two overlapping layers of color, glow, and moving light.
+
 ### Fixed
 
 - With a charge limit set, PowerLens no longer shows "Not enough power coming in" while Optimized Battery Charging runs the Mac from the battery with the charger connected. It now says that charging is delayed and that macOS will charge to the limit again.
+- Using Significant Energy in the popover now ranks apps by CPU load correctly. CPU time was read in the wrong unit, so apps were ordered almost entirely by how often they woke the processor.
 
 ## [0.9.7] - 2026-11-26
 
