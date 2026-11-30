@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        applyAppearance()
         applyActivationPolicy(force: true)
         _ = statusItemController
         _ = popoverPresenter
@@ -141,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
+                self?.applyAppearance()
                 self?.applyActivationPolicy()
                 self?.refreshLocalizedViews()
             }
@@ -241,6 +243,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.applyActivationPolicy()
             self.updateRefreshCadence()
         }
+    }
+
+    /// Windows take the app's appearance. The popover is anchored in the menu
+    /// bar and would follow it instead, so it is told explicitly. Runs on every
+    /// defaults change, so it only touches what actually changed.
+    private func applyAppearance() {
+        let name = AppearancePreference.current.appearanceName
+        if NSApp.appearance?.name != name {
+            NSApp.appearance = name.flatMap(NSAppearance.init(named:))
+        }
+        popoverPresenter.setAppearance(named: name)
     }
 
     private func applyActivationPolicy(force: Bool = false) {

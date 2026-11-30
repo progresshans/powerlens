@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 enum DockIconPreference {
     static let storageKey = "showDockIcon"
@@ -23,6 +23,51 @@ enum NotificationPreference {
         }
 
         return UserDefaults.standard.bool(forKey: storageKey)
+    }
+}
+
+/// The look of PowerLens's windows and popover. It follows the system unless
+/// the person picks light or dark. The menu bar icon always follows the menu
+/// bar, which the app does not control.
+enum AppearancePreference: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    static let storageKey = "appearance"
+    static let defaultValue = Self.system.rawValue
+
+    var id: String { rawValue }
+
+    static var current: Self {
+        guard let raw = UserDefaults.standard.string(forKey: storageKey),
+              let value = Self(rawValue: raw) else {
+            return .system
+        }
+        return value
+    }
+
+    /// The appearance to force, or `nil` to follow the system.
+    var appearanceName: NSAppearance.Name? {
+        switch self {
+        case .system:
+            nil
+        case .light:
+            .aqua
+        case .dark:
+            .darkAqua
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .system:
+            L10n.text("appearance.system")
+        case .light:
+            L10n.text("appearance.light")
+        case .dark:
+            L10n.text("appearance.dark")
+        }
     }
 }
 
