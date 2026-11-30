@@ -26,7 +26,7 @@ extension ProcessEnergySampling {
 /// Ranks apps by the energy macOS attributes to them. Each sample reads the
 /// running totals from `ProcessEnergyAccounts` and compares them with the
 /// previous sample's. PowerLens itself, helpers inside its bundle included,
-/// is left out.
+/// is left out, and so are macOS's own background agents.
 actor ProcessEnergySampler: ProcessEnergySampling {
     private static let performanceLog = OSLog(
         subsystem: "com.progresshans.powerlens",
@@ -138,7 +138,8 @@ actor ProcessEnergySampler: ProcessEnergySampling {
 
             guard wallSeconds > 0,
                   let earlier = previous[account.key],
-                  account.appPath != excludedAppPath else {
+                  account.appPath != excludedAppPath,
+                  !Self.isSystemAgent(appPath: account.appPath) else {
                 continue
             }
 
@@ -168,6 +169,18 @@ actor ProcessEnergySampler: ProcessEnergySampling {
             .prefix(limit)
             .map { $0 }
         return lastResult
+    }
+
+    /// Whether an app is one of macOS's own background agents, which live
+    /// under /System/Library: the menu bar, the window manager, the Dock,
+    /// Control Center and the like. They cannot be quit, and several of them
+    /// work because the popover opened, so listing them would mostly measure
+    /// the act of looking. Finder and the apps in CoreServices' Applications
+    /// folder, such as Archive Utility, are apps people open and stay listed.
+    static func isSystemAgent(appPath: String) -> Bool {
+        appPath.hasPrefix("/System/Library/")
+            && appPath != "/System/Library/CoreServices/Finder.app"
+            && !appPath.hasPrefix("/System/Library/CoreServices/Applications/")
     }
 
     private static func appName(fromBundlePath path: String) -> String {

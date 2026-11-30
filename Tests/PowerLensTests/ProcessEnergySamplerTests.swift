@@ -121,6 +121,40 @@ struct ProcessEnergySamplerTests {
         #expect(measured.map(\.name) == ["Test"])
     }
 
+    @Test
+    func macOSAgentsAreLeftOutOfTheRanking() async {
+        let coreServices = "/System/Library/CoreServices"
+        let apps: [(name: String, directory: String, joules: UInt64)] = [
+            // The busiest two only reacted to the popover opening.
+            ("MenuBarAgent", coreServices, 9),
+            ("KoreanIM", "/System/Library/Input Methods", 8),
+            ("Finder", coreServices, 3),
+            ("Archive Utility", "\(coreServices)/Applications", 2),
+            ("Weather", "/System/Applications", 1),
+        ]
+        let measured = await measure(
+            before: apps.enumerated().map { account(.coalition(UInt64($0)), $1.name, in: $1.directory, own: 0) },
+            after: apps.enumerated().map {
+                account(.coalition(UInt64($0)), $1.name, in: $1.directory, own: $1.joules * joule)
+            }
+        )
+
+        #expect(measured.map(\.name) == ["Finder", "Archive Utility", "Weather"])
+    }
+
+    @Test(arguments: [
+        ("/System/Library/CoreServices/WindowManager.app", true),
+        ("/System/Library/PrivateFrameworks/IMCore.framework/imagent.app", true),
+        ("/System/Library/CoreServices/Finder.app", false),
+        ("/System/Library/CoreServices/Applications/Keychain Access.app", false),
+        ("/System/Applications/Utilities/Activity Monitor.app", false),
+        ("/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app", false),
+        ("/Applications/Google Chrome.app", false),
+    ])
+    func onlyBundlesUnderSystemLibraryCountAsMacOSAgents(path: String, isAgent: Bool) {
+        #expect(ProcessEnergySampler.isSystemAgent(appPath: path) == isAgent)
+    }
+
     @Test(arguments: [1.0, 3_600.0])
     func resetDiscardsCachedResultsAndStartsAFreshBaseline(pause: TimeInterval) async {
         let sequence = LockedAccountSequence()
@@ -305,13 +339,14 @@ struct ProcessEnergySamplerTests {
     private func account(
         _ key: ProcessEnergyAccount.Key,
         _ app: String,
+        in directory: String = "/Applications",
         own: UInt64,
         billedToIt: UInt64 = 0,
         billedToOthers: UInt64 = 0
     ) -> ProcessEnergyAccount {
         ProcessEnergyAccount(
             key: key,
-            appPath: "/Applications/\(app).app",
+            appPath: "\(directory)/\(app).app",
             energy: .init(own: own, billedToIt: billedToIt, billedToOthers: billedToOthers)
         )
     }
