@@ -96,18 +96,32 @@ struct PowerFlowRibbonDiagram: View {
         .accessibilityLabel(accessibilityText)
     }
 
-    /// Reports the label's natural width so the strand can start right
-    /// beside it.
+    /// Reports the width of the label's name and reading, so the strand can
+    /// start right beside them. A Dashboard note under them may run on past
+    /// that line, below the strand, instead of pushing every strand on its
+    /// side further away.
     private func measuredLabel(_ node: PowerFlowGraph.Node, alignment: HorizontalAlignment) -> some View {
-        endpointLabel(node, alignment: alignment)
-            .fixedSize()
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                labelWidths[node.endpoint] = width
+        let isLarge = style == .large
+        return VStack(alignment: alignment, spacing: isLarge ? 4 : 1) {
+            endpointHeading(node, alignment: alignment)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    labelWidths[node.endpoint] = width
+                }
+
+            if isLarge, let note = notes[node.endpoint] {
+                Text(note)
+                    .font(.subheadline)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
+        }
+        .fixedSize()
     }
 
+    /// The name with its icon, and the reading.
     @ViewBuilder
-    private func endpointLabel(_ node: PowerFlowGraph.Node, alignment: HorizontalAlignment) -> some View {
+    private func endpointHeading(_ node: PowerFlowGraph.Node, alignment: HorizontalAlignment) -> some View {
         let isLarge = style == .large
         VStack(alignment: alignment, spacing: isLarge ? 4 : 1) {
             HStack(spacing: isLarge ? 6 : 4) {
@@ -132,14 +146,6 @@ struct PowerFlowRibbonDiagram: View {
             } else {
                 // `.headline`, rolling to each new reading.
                 RollingNumberText(node.value, size: 13, weight: .bold)
-            }
-
-            if isLarge, let note = notes[node.endpoint] {
-                Text(note)
-                    .font(.subheadline)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
             }
         }
     }
