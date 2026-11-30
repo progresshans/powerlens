@@ -6,6 +6,10 @@ PowerLens uses `0.x` versioning until the first stable `1.0` release.
 
 ## [Unreleased]
 
+### Added
+
+- Settings > General has an Appearance option: System, Light, or Dark. It applies to the Dashboard, Settings, and the popover; the menu bar icon still follows the menu bar.
+
 ### Fixed
 
 - Using Significant Energy in the popover now ranks apps by CPU load correctly. CPU time was read in the wrong unit, so apps were ordered almost entirely by how often they woke the processor.
