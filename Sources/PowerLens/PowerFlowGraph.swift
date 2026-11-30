@@ -139,8 +139,10 @@ struct FlowCurveGeometry: Sendable {
 ///
 /// Ribbons are rounded strokes. Every strand on a side starts or ends on one
 /// line, just past the widest label there, so the two strands of a split run
-/// the same length whatever their labels say. Width grows with the square root
-/// of watts, so a 40W flow reads heavier than a 5W one without becoming a slab.
+/// the same length whatever their labels say. A label's width is its name and
+/// reading; a Dashboard note below them can run on under the strand. Width
+/// grows with the square root of watts, so a 40W flow reads heavier than a 5W
+/// one without becoming a slab.
 struct PowerFlowRibbonLayout: Equatable, Sendable {
     struct Metrics: Equatable, Sendable {
         /// Label width assumed until the real one has been measured.
