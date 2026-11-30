@@ -28,6 +28,50 @@ struct ProcessEnergySamplerTests {
         #expect(abs((measured.first?.energyImpact ?? 0) - 10) < 0.001)
     }
 
+    @Test
+    func machTimeIsConvertedToNanoseconds() {
+        // A 24 MHz tick is 125/3 ns, so a second of CPU time is 24 million units.
+        #expect(ProcessEnergySampler.nanoseconds(fromMachTime: 24_000_000, numer: 125, denom: 3) == 1_000_000_000)
+        #expect(ProcessEnergySampler.nanoseconds(fromMachTime: 3, numer: 125, denom: 3) == 125)
+        #expect(ProcessEnergySampler.nanoseconds(fromMachTime: .max, numer: 125, denom: 3) == .max)
+    }
+
+    @Test
+    func realSnapshotReportsCPUTimeInNanoseconds() throws {
+        let pid = getpid()
+        func processClock() -> UInt64 {
+            clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+        }
+        func snapshotNanoseconds() throws -> UInt64 {
+            try #require(ProcessEnergySampler.captureProcessSnapshot().first { $0.pid == pid }).cpuNanoseconds
+        }
+
+        // Each snapshot reads this process's CPU time at some moment inside its
+        // own bracket of a clock that is documented in nanoseconds.
+        let p0 = processClock()
+        let before = try snapshotNanoseconds()
+        let p1 = processClock()
+
+        // Burn 0.2 s of this thread's CPU time between the two snapshots.
+        let threadStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        var value = 1.0
+        while clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - threadStart < 200_000_000 {
+            value += sin(value)
+        }
+
+        let p2 = processClock()
+        let after = try snapshotNanoseconds()
+        let p3 = processClock()
+        let measured = after - before
+
+        // Ticks read as nanoseconds would come to about 1/42 of the bracket,
+        // and converting twice to about 42 times it. A millisecond of slack
+        // covers the two clocks sampling running threads a moment apart.
+        let slack: UInt64 = 1_000_000
+        #expect(measured + slack >= p2 - p1, "measured \(measured) ns, bracket \(p2 - p1)...\(p3 - p0), value \(value)")
+        #expect(measured <= p3 - p0 + slack, "measured \(measured) ns, bracket \(p2 - p1)...\(p3 - p0)")
+    }
+
     @Test(arguments: [1.0, 3_600.0])
     func resetDiscardsCachedResultsAndStartsAFreshBaseline(pause: TimeInterval) async {
         let sequence = LockedProcessSampleSequence()
