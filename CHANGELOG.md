@@ -13,11 +13,11 @@ PowerLens uses `0.x` versioning until the first stable `1.0` release.
 ### Changed
 
 - The power flow now starts or ends its strands on one line even when the labels differ in width. Where strands split or meet, the shared stretch is drawn as one strand instead of two overlapping layers of color, glow, and moving light.
+- Using Significant Energy now ranks apps by the energy macOS attributes to each one: CPU, GPU, and Neural Engine work, including the helper processes and system services working for the app, such as video decoding. Before, CPU time was read in the wrong unit, so apps were ordered almost entirely by how often they woke the processor. PowerLens itself is left out, and so are macOS's own background agents, such as the menu bar and the window manager. The list now appears about 3 seconds after the popover or Dashboard opens instead of about 12.
 
 ### Fixed
 
 - With a charge limit set, PowerLens no longer shows "Not enough power coming in" while Optimized Battery Charging runs the Mac from the battery with the charger connected. It now says that charging is delayed and that macOS will charge to the limit again.
-- Using Significant Energy in the popover now ranks apps by CPU load correctly and leaves out PowerLens itself. CPU time was read in the wrong unit, so apps were ordered almost entirely by how often they woke the processor.
 
 ## [0.9.7] - 2026-11-26
 
