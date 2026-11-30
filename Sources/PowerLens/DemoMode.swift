@@ -239,9 +239,9 @@ actor DemoHistoryStore: HistoryStoring {
 struct DemoEnergySampler: ProcessEnergySampling {
     func sample(now: Date) async -> [AppEnergyUsage] {
         [
-            AppEnergyUsage(appPath: "/Applications/Xcode.app", name: "Xcode", energyImpact: 38.2),
-            AppEnergyUsage(appPath: "/Applications/Safari.app", name: "Safari", energyImpact: 12.6),
-            AppEnergyUsage(appPath: "/System/Applications/Music.app", name: "Music", energyImpact: 3.1),
+            AppEnergyUsage(appPath: "/Applications/Xcode.app", name: "Xcode", watts: 3.4),
+            AppEnergyUsage(appPath: "/Applications/Safari.app", name: "Safari", watts: 1.2),
+            AppEnergyUsage(appPath: "/System/Applications/Music.app", name: "Music", watts: 0.3),
         ]
     }
 }

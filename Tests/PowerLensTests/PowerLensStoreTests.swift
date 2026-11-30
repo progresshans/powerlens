@@ -1403,9 +1403,9 @@ struct PowerLensStoreTests {
             telemetryReader: reader, historyStore: StubHistoryStore(),
             energySampler: sampler, startsAutomatically: false
         )
-        var publishedImpacts: [Double] = []
+        var publishedWatts: [Double] = []
         let subscription = store.$topEnergyApps.sink { apps in
-            publishedImpacts += apps.map(\.energyImpact)
+            publishedWatts += apps.map(\.watts)
         }
         store.setRefreshCadence(.interactive)
         let initial = Task { await store.refreshOnce(persistImmediately: false) }
@@ -1428,7 +1428,7 @@ struct PowerLensStoreTests {
         }
         await waitForEnergyApps(in: store)
         #expect(await sampler.sampleCount == 2)
-        #expect(publishedImpacts == [2])
+        #expect(publishedWatts == [2])
         withExtendedLifetime(subscription) {}
     }
 
@@ -1999,6 +1999,6 @@ private actor CountingEnergySampler: ProcessEnergySampling {
         sampleCount += 1
         let sampleNumber = sampleCount
         if let gate { await gate.suspend() }
-        return [.init(appPath: "/Test.app", name: "Test", energyImpact: Double(sampleNumber))]
+        return [.init(appPath: "/Test.app", name: "Test", watts: Double(sampleNumber))]
     }
 }

@@ -3,122 +3,131 @@ import Testing
 @testable import PowerLens
 
 struct ProcessEnergySamplerTests {
+    private let start = Date(timeIntervalSince1970: 2_000_000_000)
+
     @Test
-    func samplerRunsOffACachedTenSecondInterval() async {
-        let sequence = LockedProcessSampleSequence()
+    func theFirstListFollowsAShortWindowAndLaterOnesTheFullInterval() async {
+        let sequence = LockedAccountSequence()
         let sampler = ProcessEnergySampler(
             minimumSampleInterval: 10,
-            snapshotProvider: sequence.next
-        )
-        let start = Date(timeIntervalSince1970: 2_000_000_000)
-
-        let initial = await sampler.sample(now: start)
-        let cached = await sampler.sample(
-            now: start.addingTimeInterval(5)
-        )
-        let measured = await sampler.sample(
-            now: start.addingTimeInterval(10)
+            firstSampleInterval: 2,
+            accountsProvider: sequence.next
         )
 
-        #expect(initial.isEmpty)
-        #expect(cached.isEmpty)
-        #expect(sequence.callCount == 2)
-        #expect(measured.count == 1)
-        #expect(measured.first?.name == "Test")
-        #expect(abs((measured.first?.energyImpact ?? 0) - 10) < 0.001)
+        // The store refreshes every 3 seconds while the popover is open.
+        let baseline = await sampler.sample(now: start)
+        let tooSoon = await sampler.sample(now: start.addingTimeInterval(1))
+        let first = await sampler.sample(now: start.addingTimeInterval(3))
+        let cached = await sampler.sample(now: start.addingTimeInterval(12))
+        let second = await sampler.sample(now: start.addingTimeInterval(13))
+
+        #expect(baseline.isEmpty)
+        #expect(tooSoon.isEmpty)
+        #expect(first.map(\.name) == ["Test"])
+        #expect(cached == first)
+        #expect(sequence.callCount == 3)
+        // A joule over the first 3 seconds, then another over the next 10.
+        #expect(abs((first.first?.watts ?? 0) - 1.0 / 3) < 0.000_001)
+        #expect(abs((second.first?.watts ?? 0) - 0.1) < 0.000_001)
     }
 
     @Test
-    func machTimeIsConvertedToNanoseconds() {
-        // A 24 MHz tick is 125/3 ns, so a second of CPU time is 24 million units.
-        #expect(ProcessEnergySampler.nanoseconds(fromMachTime: 24_000_000, numer: 125, denom: 3) == 1_000_000_000)
-        #expect(ProcessEnergySampler.nanoseconds(fromMachTime: 3, numer: 125, denom: 3) == 125)
-        #expect(ProcessEnergySampler.nanoseconds(fromMachTime: .max, numer: 125, denom: 3) == .max)
+    func appsAreRankedByTheEnergyAttributedToThem() async {
+        let measured = await measure(
+            before: [
+                account(.coalition(1), "Google Chrome", own: 10 * joule),
+                // A second coalition of the same app, such as an agent
+                // inside its bundle that launchd started on its own.
+                account(.coalition(2), "Google Chrome", own: 1 * joule),
+                account(.coalition(3), "Slack", own: 40 * joule),
+                account(.coalition(4), "Xcode", own: 3 * joule),
+                account(.coalition(5), "Mail", own: 2 * joule),
+            ],
+            after: [
+                account(.coalition(1), "Google Chrome", own: 12 * joule),
+                account(.coalition(2), "Google Chrome", own: 2 * joule),
+                account(.coalition(3), "Slack", own: 45 * joule),
+                account(.coalition(4), "Xcode", own: 3 * joule + 200 * millijoule),
+                account(.coalition(5), "Mail", own: 2 * joule + 150 * millijoule),
+                // Launched between the samples: its total since launch is
+                // not energy used in this interval.
+                account(.coalition(6), "Preview", own: 90 * joule),
+            ]
+        )
+
+        #expect(measured.map(\.name) == ["Slack", "Google Chrome", "Xcode"])
+        #expect(zip(measured.map(\.watts), [0.5, 0.3, 0.02]).allSatisfy { abs($0 - $1) < 0.000_001 })
     }
 
     @Test
-    func realSnapshotReportsCPUTimeInNanoseconds() throws {
-        let pid = getpid()
-        func processClock() -> UInt64 {
-            clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
-        }
-        func snapshotNanoseconds() throws -> UInt64 {
-            try #require(ProcessEnergySampler.captureProcessSnapshot().first { $0.pid == pid }).cpuNanoseconds
-        }
+    func billedEnergyBelongsToTheAppItWasSpentFor() async {
+        let measured = await measure(
+            before: [
+                account(.coalition(1), "Encoder", own: 0),
+                account(.coalition(2), "Editor", own: 0),
+                account(.coalition(3), "Indexer", own: 0),
+            ],
+            after: [
+                // Encoder spent 3 J, 2 J of them on Editor's request.
+                account(.coalition(1), "Encoder", own: 3 * joule, billedToOthers: 2 * joule),
+                account(.coalition(2), "Editor", own: 1 * joule, billedToIt: 2 * joule),
+                // Billing posted for work done before the first sample.
+                account(.coalition(3), "Indexer", own: 500 * millijoule, billedToOthers: 1 * joule),
+            ]
+        )
 
-        // Each snapshot reads this process's CPU time at some moment inside its
-        // own bracket of a clock that is documented in nanoseconds.
-        let p0 = processClock()
-        let before = try snapshotNanoseconds()
-        let p1 = processClock()
+        #expect(measured.map(\.name) == ["Editor", "Encoder"])
+        #expect(zip(measured.map(\.watts), [0.3, 0.1]).allSatisfy { abs($0 - $1) < 0.000_001 })
+    }
 
-        // Burn 0.2 s of this thread's CPU time between the two snapshots.
-        let threadStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-        var value = 1.0
-        while clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - threadStart < 200_000_000 {
-            value += sin(value)
-        }
+    @Test
+    func processesOfOneAppAddUpAndAReusedPIDStartsOver() async {
+        let measured = await measure(
+            before: [
+                account(.process(10, startedAt: 1), "Safari", own: 1 * joule),
+                account(.process(11, startedAt: 1), "Safari", own: 1 * joule),
+                account(.process(20, startedAt: 1), "Mail", own: 1 * joule),
+                account(.process(30, startedAt: 1), "Notes", own: 1 * joule),
+            ],
+            after: [
+                account(.process(10, startedAt: 1), "Safari", own: 2 * joule),
+                account(.process(11, startedAt: 1), "Safari", own: 1 * joule + 500 * millijoule),
+                // Mail quit, and a new process took its pid.
+                account(.process(20, startedAt: 9), "Mail", own: 1 * joule + 200 * millijoule),
+                // 5 mW: barely running.
+                account(.process(30, startedAt: 1), "Notes", own: 1 * joule + 50 * millijoule),
+            ]
+        )
 
-        let p2 = processClock()
-        let after = try snapshotNanoseconds()
-        let p3 = processClock()
-        let measured = after - before
-
-        // Ticks read as nanoseconds would come to about 1/42 of the bracket,
-        // and converting twice to about 42 times it. A millisecond of slack
-        // covers the two clocks sampling running threads a moment apart.
-        let slack: UInt64 = 1_000_000
-        #expect(measured + slack >= p2 - p1, "measured \(measured) ns, bracket \(p2 - p1)...\(p3 - p0), value \(value)")
-        #expect(measured <= p3 - p0 + slack, "measured \(measured) ns, bracket \(p2 - p1)...\(p3 - p0)")
+        #expect(measured.map(\.name) == ["Safari"])
+        #expect(abs((measured.first?.watts ?? 0) - 0.15) < 0.000_001)
     }
 
     @Test
     func powerLensItselfIsLeftOutOfTheRanking() async {
-        let calls = LockedCallCounter()
-        let sampler = ProcessEnergySampler(
-            minimumSampleInterval: 10,
-            excludedAppPath: "/Applications/PowerLens.app",
-            snapshotProvider: {
-                let call = UInt64(calls.next())
-                return [
-                    // PowerLens and a helper inside its bundle are the busiest.
-                    ProcessEnergyProcessSample(
-                        pid: 7,
-                        cpuNanoseconds: call * 5_000_000_000,
-                        idleWakeups: call * 100,
-                        appPath: "/Applications/PowerLens.app"
-                    ),
-                    ProcessEnergyProcessSample(
-                        pid: 8,
-                        cpuNanoseconds: call * 3_000_000_000,
-                        idleWakeups: 0,
-                        appPath: "/Applications/PowerLens.app"
-                    ),
-                    ProcessEnergyProcessSample(
-                        pid: 42,
-                        cpuNanoseconds: call * 1_000_000_000,
-                        idleWakeups: 0,
-                        appPath: "/Applications/Test.app"
-                    ),
-                ]
-            }
+        let measured = await measure(
+            before: [
+                account(.coalition(1), "PowerLens", own: 0),
+                account(.coalition(2), "Test", own: 0),
+            ],
+            after: [
+                // PowerLens and everything it launched are the busiest.
+                account(.coalition(1), "PowerLens", own: 50 * joule),
+                account(.coalition(2), "Test", own: 1 * joule),
+            ],
+            excluding: "/Applications/PowerLens.app"
         )
-        let start = Date(timeIntervalSince1970: 2_000_000_000)
-
-        _ = await sampler.sample(now: start)
-        let measured = await sampler.sample(now: start.addingTimeInterval(10))
 
         #expect(measured.map(\.name) == ["Test"])
     }
 
     @Test(arguments: [1.0, 3_600.0])
     func resetDiscardsCachedResultsAndStartsAFreshBaseline(pause: TimeInterval) async {
-        let sequence = LockedProcessSampleSequence()
+        let sequence = LockedAccountSequence()
         let sampler = ProcessEnergySampler(
             minimumSampleInterval: 10,
-            snapshotProvider: sequence.next
+            accountsProvider: sequence.next
         )
-        let start = Date(timeIntervalSince1970: 2_000_000_000)
         _ = await sampler.sample(now: start)
         let beforePause = await sampler.sample(now: start.addingTimeInterval(10))
         #expect(beforePause.count == 1)
@@ -129,31 +138,185 @@ struct ProcessEnergySamplerTests {
 
         let resumedAt = start.addingTimeInterval(10 + pause)
         let baseline = await sampler.sample(now: resumedAt)
-        let cached = await sampler.sample(now: resumedAt.addingTimeInterval(5))
+        let cached = await sampler.sample(now: resumedAt.addingTimeInterval(1))
         #expect(baseline.isEmpty)
         #expect(cached.isEmpty)
         #expect(sequence.callCount == 3)
 
-        let measured = await sampler.sample(now: resumedAt.addingTimeInterval(10))
+        // After a reset the first list again needs only the short window.
+        let measured = await sampler.sample(now: resumedAt.addingTimeInterval(3))
         #expect(sequence.callCount == 4)
         #expect(measured.count == 1)
-        #expect(abs((measured.first?.energyImpact ?? 0) - 10) < 0.001)
+        #expect(abs((measured.first?.watts ?? 0) - 1.0 / 3) < 0.000_001)
+    }
+
+    @Test(arguments: [
+        (
+            "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)",
+            "/Applications/Google Chrome.app" as String?
+        ),
+        ("/Applications/카카오톡.app/Contents/MacOS/KakaoTalk", "/Applications/카카오톡.app"),
+        ("/Volumes/Old.app.backup/Tool.app/Contents/MacOS/Tool", "/Volumes/Old.app.backup/Tool.app"),
+        ("/Applications/Tool.appx/Contents/MacOS/Tool", nil),
+        ("/bin/zsh", nil),
+    ])
+    func processPathsBelongToTheirOutermostApp(path: String, app: String?) {
+        #expect(path.withCString { ProcessEnergyAccounts.outermostAppBundle(inPath: $0) } == app)
+    }
+
+    // MARK: - Coalition usage
+
+    @Test
+    func coalitionUsageReadsTheEnergyWords() throws {
+        // macOS 27 writes 50 words. Each holds its position plus 1,000, so
+        // a word read from the wrong place shows.
+        var words = [UInt64](repeating: CoalitionResourceUsage.unfilled, count: CoalitionResourceUsage.bufferWords)
+        for index in 0..<50 {
+            words[index] = 1_000 + UInt64(index)
+        }
+
+        let usage = try #require(CoalitionResourceUsage(words: words))
+
+        #expect(usage.cpuTime == 1_003)
+        #expect(usage.cpuEnergy == 1_011)
+        #expect(usage.physicalFootprint == 1_040)
+        #expect(usage.energy == ProcessEnergyAccount.Energy(
+            own: 1_011 + 1_041 + 1_039,
+            billedToIt: 1_020 + 1_042,
+            billedToOthers: 1_021 + 1_043
+        ))
+    }
+
+    @Test(arguments: [43, 44])
+    func aShorterCoalitionStructIsNotTrusted(writtenWords: Int) {
+        var words = [UInt64](repeating: CoalitionResourceUsage.unfilled, count: CoalitionResourceUsage.bufferWords)
+        for index in 0..<writtenWords {
+            words[index] = 0
+        }
+
+        #expect((CoalitionResourceUsage(words: words) != nil) == (writtenWords == 44))
+    }
+
+    @Test
+    func coalitionTotalsMustContainTheProcessThatReadThem() throws {
+        var member = rusage_info_v6()
+        member.ri_user_time = 600
+        member.ri_system_time = 400
+        member.ri_energy_nj = 5_000
+        member.ri_phys_footprint = 80_000_000
+
+        func usage(cpuTime: UInt64, cpuEnergy: UInt64, footprint: UInt64) throws -> CoalitionResourceUsage {
+            var words = [UInt64](repeating: 0, count: CoalitionResourceUsage.requiredWords)
+            words[CoalitionResourceUsage.cpuTimeWord] = cpuTime
+            words[CoalitionResourceUsage.cpuEnergyWord] = cpuEnergy
+            words[CoalitionResourceUsage.physicalFootprintWord] = footprint
+            return try #require(CoalitionResourceUsage(words: words))
+        }
+
+        #expect(try usage(cpuTime: 1_000, cpuEnergy: 5_000, footprint: 80_000_000).canContain(member: member))
+        // Other members add to every total, and the process's memory can
+        // shrink a little between the two reads.
+        #expect(try usage(cpuTime: 9_000, cpuEnergy: 70_000, footprint: 60_000_000).canContain(member: member))
+        // Words that moved hold counters that cannot cover the process alone.
+        #expect(try !usage(cpuTime: 999, cpuEnergy: 5_000, footprint: 80_000_000).canContain(member: member))
+        #expect(try !usage(cpuTime: 1_000, cpuEnergy: 4_999, footprint: 80_000_000).canContain(member: member))
+        #expect(try !usage(cpuTime: 1_000, cpuEnergy: 5_000, footprint: 0).canContain(member: member))
+    }
+
+    // MARK: - This Mac
+
+    @Test
+    func coalitionLayoutMatchesThisMacOS() {
+        #expect(ProcessEnergyAccounts.coalitionsAreUsable)
+    }
+
+    /// Whether this Mac attributes energy to processes at all. Virtual
+    /// machines may report none.
+    private static var hostReportsEnergy: Bool {
+        (ProcessEnergyAccounts.rusage(pid: getpid())?.ri_energy_nj ?? 0) > 0
+    }
+
+    @Test(.enabled(if: hostReportsEnergy))
+    func workInThisProcessShowsUpInItsCoalition() throws {
+        let pid = getpid()
+
+        // Each outer read brackets the inner ones, so it must cover them.
+        let coalitionBefore = try #require(ProcessEnergyAccounts.coalitionUsage(of: pid))
+        let cpuStart = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+        let before = try #require(ProcessEnergyAccounts.rusage(pid: pid))
+
+        let threadStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        var value = 1.0
+        while clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - threadStart < 300_000_000 {
+            value += sin(value)
+        }
+
+        let after = try #require(ProcessEnergyAccounts.rusage(pid: pid))
+        let cpuEnd = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+        let coalitionAfter = try #require(ProcessEnergyAccounts.coalitionUsage(of: pid))
+
+        let processEnergy = after.ri_energy_nj - before.ri_energy_nj
+        // Tests run in parallel in this process, so compare energy with the
+        // CPU time it came from: a busy core draws from a fraction of a watt
+        // (efficiency core) to several watts (performance core). Energy read
+        // in the wrong unit would land a thousandfold away.
+        let wattsPerBusyCore = Double(processEnergy) / Double(cpuEnd - cpuStart)
+        #expect((0.05...20).contains(wattsPerBusyCore), "\(wattsPerBusyCore) W per busy core, value \(value)")
+        #expect(coalitionAfter.cpuEnergy - coalitionBefore.cpuEnergy >= processEnergy)
+    }
+
+    // MARK: - Helpers
+
+    private let joule: UInt64 = 1_000_000_000
+    private let millijoule: UInt64 = 1_000_000
+
+    /// Samples `before`, then `after` ten seconds later.
+    private func measure(
+        before: [ProcessEnergyAccount],
+        after: [ProcessEnergyAccount],
+        excluding excludedAppPath: String? = nil
+    ) async -> [AppEnergyUsage] {
+        let snapshots = LockedSnapshots([before, after])
+        let sampler = ProcessEnergySampler(
+            minimumSampleInterval: 10,
+            excludedAppPath: excludedAppPath,
+            accountsProvider: snapshots.next
+        )
+        _ = await sampler.sample(now: start)
+        return await sampler.sample(now: start.addingTimeInterval(10))
+    }
+
+    private func account(
+        _ key: ProcessEnergyAccount.Key,
+        _ app: String,
+        own: UInt64,
+        billedToIt: UInt64 = 0,
+        billedToOthers: UInt64 = 0
+    ) -> ProcessEnergyAccount {
+        ProcessEnergyAccount(
+            key: key,
+            appPath: "/Applications/\(app).app",
+            energy: .init(own: own, billedToIt: billedToIt, billedToOthers: billedToOthers)
+        )
     }
 }
 
-private final class LockedCallCounter: @unchecked Sendable {
+private final class LockedSnapshots: @unchecked Sendable {
     private let lock = NSLock()
-    private var calls = 0
+    private var remaining: [[ProcessEnergyAccount]]
 
-    func next() -> Int {
+    init(_ snapshots: [[ProcessEnergyAccount]]) {
+        remaining = snapshots
+    }
+
+    func next() -> [ProcessEnergyAccount] {
         lock.lock()
         defer { lock.unlock() }
-        calls += 1
-        return calls
+        return remaining.isEmpty ? [] : remaining.removeFirst()
     }
 }
 
-private final class LockedProcessSampleSequence: @unchecked Sendable {
+private final class LockedAccountSequence: @unchecked Sendable {
     private let lock = NSLock()
     private var calls = 0
 
@@ -163,17 +326,17 @@ private final class LockedProcessSampleSequence: @unchecked Sendable {
         return calls
     }
 
-    func next() -> [ProcessEnergyProcessSample] {
+    /// One app that has used another joule at each call.
+    func next() -> [ProcessEnergyAccount] {
         lock.lock()
         defer { lock.unlock() }
 
         calls += 1
         return [
-            ProcessEnergyProcessSample(
-                pid: 42,
-                cpuNanoseconds: UInt64(calls) * 1_000_000_000,
-                idleWakeups: 0,
-                appPath: "/Applications/Test.app"
+            ProcessEnergyAccount(
+                key: .coalition(42),
+                appPath: "/Applications/Test.app",
+                energy: .init(own: UInt64(calls) * 1_000_000_000, billedToIt: 0, billedToOthers: 0)
             )
         ]
     }
