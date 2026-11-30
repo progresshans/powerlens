@@ -85,6 +85,9 @@ struct PowerStateTracker: Sendable {
     private var lastTimestamp: Date?
     private var lastAvailablePolicy: ObservedChargingPolicyStatus?
     private var unavailableSince: Date?
+    /// When macOS stopped answering whether Optimized Battery Charging is
+    /// engaged under the same limit, while the limit itself was still read.
+    private var optimizedChargingUnknownSince: Date?
     private var policyIdentity: PolicyIdentity?
     private var stableManagedState: ManagedChargingState?
     private var managedCandidate: ManagedChargingState?
@@ -107,6 +110,7 @@ struct PowerStateTracker: Sendable {
         lastTimestamp = nil
         lastAvailablePolicy = nil
         unavailableSince = nil
+        optimizedChargingUnknownSince = nil
         policyIdentity = nil
         stableManagedState = nil
         managedCandidate = nil
@@ -216,13 +220,37 @@ struct PowerStateTracker: Sendable {
         guard let observedPolicy else {
             lastAvailablePolicy = nil
             unavailableSince = nil
+            optimizedChargingUnknownSince = nil
             return nil
         }
 
         switch observedPolicy {
+        case let .manualLimit(targetPercent, nil):
+            // The limit was read but not whether optimized charging is
+            // engaged. Keep the last answer for the same limit through the same
+            // grace as an unreadable policy, so one failed query cannot flash
+            // the shortfall caution or restart a confirmation.
+            unavailableSince = nil
+            if case let .manualLimit(lastTarget, lastEngaged?)? = lastAvailablePolicy,
+               lastTarget == targetPercent {
+                if optimizedChargingUnknownSince == nil {
+                    optimizedChargingUnknownSince = timestamp
+                }
+                if let optimizedChargingUnknownSince,
+                   elapsed(from: optimizedChargingUnknownSince, to: timestamp)
+                    <= configuration.unavailablePolicyGrace {
+                    return .manualLimit(
+                        targetPercent: targetPercent,
+                        optimizedChargingEngaged: lastEngaged
+                    )
+                }
+            }
+            lastAvailablePolicy = observedPolicy
+            return observedPolicy
         case .manualLimit, .optimizedCharging, .inactive:
             lastAvailablePolicy = observedPolicy
             unavailableSince = nil
+            optimizedChargingUnknownSince = nil
             return observedPolicy
         case .unavailable:
             if unavailableSince == nil {
@@ -575,6 +603,7 @@ struct PowerStateTracker: Sendable {
         deliveryState = .normal
         confirmedShortfall = nil
         unavailableSince = nil
+        optimizedChargingUnknownSince = nil
         lastAvailablePolicy = nil
     }
 

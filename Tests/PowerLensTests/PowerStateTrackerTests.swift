@@ -613,6 +613,88 @@ struct PowerStateTrackerTests {
     }
 
     @Test
+    func briefUnknownOptimizedChargingResolvesLikeTheLastAnswer() {
+        let engaged = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+        let unknown = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: nil
+        )
+        var steady = PowerStateTracker(configuration: configuration)
+        var interrupted = PowerStateTracker(configuration: configuration)
+
+        // One query fails in the middle of the confirmation. Nothing the
+        // person sees may differ from a run where macOS answered every time.
+        for seconds in stride(from: 0.0, through: 40.0, by: 10.0) {
+            let policy = seconds == 10 ? unknown : engaged
+            let expected = steady.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: engaged)
+            )
+            let actual = interrupted.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: policy)
+            )
+            #expect(actual == expected, "at \(seconds) s")
+        }
+        #expect(
+            interrupted.resolve(
+                optimizedDischargeSnapshot(at: 50, policy: engaged)
+            ).managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+    }
+
+    @Test
+    func optimizedChargingThatStaysUnknownStopsExplainingAfterTheGrace() {
+        var tracker = PowerStateTracker(configuration: configuration)
+        let engaged = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+        let unknown = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: nil
+        )
+
+        var resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 0, policy: engaged)
+        )
+        for seconds in stride(from: 10.0, through: 30.0, by: 10.0) {
+            resolved = tracker.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: engaged)
+            )
+        }
+        #expect(
+            resolved.managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+
+        // macOS stops answering from 40 s. Within the grace the last answer
+        // still holds.
+        resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 40, policy: unknown)
+        )
+        #expect(
+            resolved.managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+        #expect(resolved.powerDeliveryState == .normal)
+
+        // After it, unknown explains nothing, and the warning comes back.
+        for seconds in stride(from: 50.0, through: 150.0, by: 10.0) {
+            resolved = tracker.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: unknown)
+            )
+        }
+        #expect(
+            resolved.managedChargingState
+                == .limitConfigured(targetPercent: 90)
+        )
+        #expect(resolved.powerDeliveryState == .sustainedShortfall)
+    }
+
+    @Test
     func optimizedManagementWinsAtItsConfirmationBoundary() {
         var tracker = PowerStateTracker(configuration: configuration)
         let policy = ObservedChargingPolicyStatus.optimizedCharging
