@@ -58,14 +58,14 @@ struct PowerFlowRibbonDiagram: View {
                 // follows the window's own motion so strands and labels stay
                 // together.
                 ZStack(alignment: .topLeading) {
-                    ForEach(layout.ribbons) { ribbon in
-                        RibbonStrand(
-                            ribbon: ribbon,
-                            canvas: proxy.size,
-                            glowOpacity: colorScheme == .dark ? 0.38 : 0.22
-                        )
-                        .transition(.opacity)
-                    }
+                    // Two wide, faint passes make the halo. A real blur would
+                    // be re-rasterized on the CPU every time the flow updates.
+                    let glow = colorScheme == .dark ? 0.38 : 0.22
+                    StrandPass(ribbons: layout.ribbons, canvas: proxy.size, widthScale: 2.6)
+                        .opacity(glow * 0.45)
+                    StrandPass(ribbons: layout.ribbons, canvas: proxy.size, widthScale: 1.7)
+                        .opacity(glow * 0.7)
+                    StrandPass(ribbons: layout.ribbons, canvas: proxy.size, widthScale: 1)
                 }
                 // Gradients render on the GPU instead of being re-rasterized
                 // on the CPU whenever anything nearby redraws.
@@ -193,24 +193,40 @@ struct PowerFlowRibbonDiagram: View {
     /// A gentle S-curve: leaves the source level, eases across, and arrives
     /// level at the destination.
     nonisolated static func path(from start: CGPoint, to end: CGPoint) -> Path {
-        let reach = max(12, (end.x - start.x) * 0.5)
+        let curve = FlowCurveGeometry(start: start, end: end)
         var path = Path()
         path.move(to: start)
-        path.addCurve(
-            to: end,
-            control1: CGPoint(x: start.x + reach, y: start.y),
-            control2: CGPoint(x: end.x - reach, y: end.y)
-        )
+        path.addCurve(to: end, control1: curve.control1, control2: curve.control2)
         return path
     }
 }
 
-/// One strand: a soft halo underneath a crisp rounded stroke, or a dotted
-/// line when the route is resting.
+/// Every strand stroked at one width. Strands are flattened together before
+/// the pass's opacity applies, so where they overlap, as a split leaves the
+/// charger, the halo reads as one strand's instead of doubling up. Halo passes
+/// leave out resting routes.
+private struct StrandPass: View {
+    let ribbons: [PowerFlowRibbonLayout.Ribbon]
+    let canvas: CGSize
+    let widthScale: CGFloat
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(widthScale > 1 ? ribbons.filter { !$0.isResting } : ribbons) { ribbon in
+                RibbonStrand(ribbon: ribbon, canvas: canvas, widthScale: widthScale)
+                    .transition(.opacity)
+            }
+        }
+        .compositingGroup()
+    }
+}
+
+/// One strand at one width: a rounded stroke fading from the source hue to the
+/// destination hue, or a dotted line when the route is resting.
 private struct RibbonStrand: View {
     let ribbon: PowerFlowRibbonLayout.Ribbon
     let canvas: CGSize
-    let glowOpacity: Double
+    let widthScale: CGFloat
 
     var body: some View {
         let curve = FlowCurve(start: ribbon.start, end: ribbon.end)
@@ -221,31 +237,22 @@ private struct RibbonStrand: View {
                 style: StrokeStyle(lineWidth: ribbon.width, lineCap: .round, dash: [0.1, ribbon.width * 3.5])
             )
         } else {
+            // The hue changes left to right only, so strands that share a
+            // stretch have the same colour wherever they overlap.
             let gradient = LinearGradient(
-                colors: [PowerFlowRibbonDiagram.tint(ribbon.from), PowerFlowRibbonDiagram.tint(ribbon.to)],
-                startPoint: unitPoint(ribbon.start),
-                endPoint: unitPoint(ribbon.end)
+                stops: [
+                    .init(color: PowerFlowRibbonDiagram.tint(ribbon.from), location: ribbon.blendStart),
+                    .init(color: PowerFlowRibbonDiagram.tint(ribbon.to), location: ribbon.blendEnd),
+                ],
+                startPoint: UnitPoint(x: unitX(ribbon.start.x), y: 0.5),
+                endPoint: UnitPoint(x: unitX(ribbon.end.x), y: 0.5)
             )
-            // Two wide, faint passes make the halo. A real blur would be
-            // re-rasterized on the CPU every time the flow updates.
-            ZStack {
-                curve
-                    .stroke(gradient, style: StrokeStyle(lineWidth: ribbon.width * 2.6, lineCap: .round))
-                    .opacity(glowOpacity * 0.45)
-                curve
-                    .stroke(gradient, style: StrokeStyle(lineWidth: ribbon.width * 1.7, lineCap: .round))
-                    .opacity(glowOpacity * 0.7)
-                curve
-                    .stroke(gradient, style: StrokeStyle(lineWidth: ribbon.width, lineCap: .round))
-            }
+            curve.stroke(gradient, style: StrokeStyle(lineWidth: ribbon.width * widthScale, lineCap: .round))
         }
     }
 
-    private func unitPoint(_ point: CGPoint) -> UnitPoint {
-        UnitPoint(
-            x: canvas.width > 0 ? point.x / canvas.width : 0,
-            y: canvas.height > 0 ? point.y / canvas.height : 0.5
-        )
+    private func unitX(_ x: CGFloat) -> CGFloat {
+        canvas.width > 0 ? x / canvas.width : 0
     }
 }
 
@@ -267,28 +274,37 @@ private struct FlowLights: NSViewRepresentable {
 /// moving head. Longer copies are fainter, so together they fade from tail to
 /// head. Every glint runs on one clock, so a split leaves the charger together
 /// and a merge reaches the Mac together.
+///
+/// Each copy is one layer holding that copy of every glint, flattened before
+/// its opacity applies. Where strands overlap, as a split leaves the charger,
+/// the glints then read as one light instead of doubling up.
 final class FlowLightsView: NSView {
     private static let period: CFTimeInterval = 2.6
     /// Fraction of the curve each copy covers, with its opacity.
     private static let trails: [(length: Double, opacity: Float)] = [(0.26, 0.3), (0.17, 0.35), (0.09, 0.55)]
     private static let haloOpacity: Float = 0.22
 
-    private struct Glint {
-        /// Fades the whole glint in and out over each lap.
-        let container: CALayer
-        let halo: CAShapeLayer
-        let cores: [CAShapeLayer]
-
-        var strokes: [CAShapeLayer] { [halo] + cores }
-    }
-
-    private var glints: [String: Glint] = [:]
+    /// Fades every glint in and out over each lap. Attached only while there
+    /// are glints, so an empty view runs no animation.
+    private let lights = CALayer()
+    /// The halo, then one layer per trail copy.
+    private let copies: [CALayer]
+    /// Each strand's strokes, one per copy.
+    private var strokes: [String: [CAShapeLayer]] = [:]
 
     override var isFlipped: Bool { true }
 
     init() {
+        copies = ([Self.haloOpacity] + Self.trails.map(\.opacity)).map { opacity in
+            let layer = CALayer()
+            layer.opacity = opacity
+            layer.allowsGroupOpacity = true
+            return layer
+        }
         super.init(frame: .zero)
         wantsLayer = true
+        lights.allowsGroupOpacity = true
+        copies.forEach(lights.addSublayer)
     }
 
     @available(*, unavailable)
@@ -300,10 +316,20 @@ final class FlowLightsView: NSView {
         nil
     }
 
+    /// The flattened copies are sized to the view, which holds every curve.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        lights.frame = CGRect(origin: .zero, size: newSize)
+        copies.forEach { $0.frame = lights.bounds }
+        CATransaction.commit()
+    }
+
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let scale = window?.backingScaleFactor ?? 2
-        glints.values.flatMap(\.strokes).forEach { $0.contentsScale = scale }
+        strokes.values.joined().forEach { $0.contentsScale = scale }
     }
 
     func update(ribbons: [PowerFlowRibbonLayout.Ribbon]) {
@@ -315,41 +341,45 @@ final class FlowLightsView: NSView {
         defer { CATransaction.commit() }
 
         let liveIDs = Set(ribbons.map(\.id))
-        for (id, glint) in glints where !liveIDs.contains(id) {
-            glint.container.removeFromSuperlayer()
-            glints[id] = nil
+        for (id, layers) in strokes where !liveIDs.contains(id) {
+            layers.forEach { $0.removeFromSuperlayer() }
+            strokes[id] = nil
         }
 
+        let lengths = [Self.trails[0].length] + Self.trails.map(\.length)
         for ribbon in ribbons {
             let path = PowerFlowRibbonDiagram.path(from: ribbon.start, to: ribbon.end).cgPath
             let coreWidth = max(1.5, ribbon.width * 0.42)
-            if let glint = glints[ribbon.id] {
-                glint.strokes.forEach { $0.path = path }
-                glint.halo.lineWidth = ribbon.width * 1.3
-                glint.cores.forEach { $0.lineWidth = coreWidth }
+            let widths = [ribbon.width * 1.3] + Self.trails.map { _ in coreWidth }
+            if let existing = strokes[ribbon.id] {
+                for (stroke, width) in zip(existing, widths) {
+                    stroke.path = path
+                    stroke.lineWidth = width
+                }
                 continue
             }
-
-            let container = CALayer()
-            container.add(Self.fadeAnimation(), forKey: "fade")
-            let halo = makeStroke(path: path, width: ribbon.width * 1.3, opacity: Self.haloOpacity, length: Self.trails[0].length)
-            let cores = Self.trails.map {
-                makeStroke(path: path, width: coreWidth, opacity: $0.opacity, length: $0.length)
+            strokes[ribbon.id] = copies.indices.map { index in
+                let stroke = makeStroke(path: path, width: widths[index], length: lengths[index])
+                copies[index].addSublayer(stroke)
+                return stroke
             }
-            ([halo] + cores).forEach(container.addSublayer)
-            host.addSublayer(container)
-            glints[ribbon.id] = Glint(container: container, halo: halo, cores: cores)
+        }
+
+        if strokes.isEmpty {
+            lights.removeFromSuperlayer()
+        } else if lights.superlayer !== host {
+            lights.add(Self.fadeAnimation(), forKey: "fade")
+            host.addSublayer(lights)
         }
     }
 
-    private func makeStroke(path: CGPath, width: CGFloat, opacity: Float, length: Double) -> CAShapeLayer {
+    private func makeStroke(path: CGPath, width: CGFloat, length: Double) -> CAShapeLayer {
         let layer = CAShapeLayer()
         layer.path = path
         layer.fillColor = nil
         layer.strokeColor = NSColor.white.cgColor
         layer.lineWidth = width
         layer.lineCap = .round
-        layer.opacity = opacity
         layer.strokeStart = 0
         layer.strokeEnd = 0
         layer.contentsScale = window?.backingScaleFactor ?? 2

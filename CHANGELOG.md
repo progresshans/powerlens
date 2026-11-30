@@ -4,6 +4,12 @@ All notable changes to PowerLens will be documented in this file.
 
 PowerLens uses `0.x` versioning until the first stable `1.0` release.
 
+## [Unreleased]
+
+### Changed
+
+- The power flow now starts or ends its strands on one line even when the labels differ in width. Where strands split or meet, the shared stretch is drawn as one strand instead of two overlapping layers of color, glow, and moving light.
+
 ## [0.9.7] - 2026-11-26
 
 ### Added
