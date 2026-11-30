@@ -613,6 +613,162 @@ struct PowerStateTrackerTests {
     }
 
     @Test
+    func briefUnknownOptimizedChargingResolvesLikeTheLastAnswer() {
+        let engaged = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+        let unknown = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: nil
+        )
+        var steady = PowerStateTracker(configuration: configuration)
+        var interrupted = PowerStateTracker(configuration: configuration)
+
+        // One query fails in the middle of the confirmation. Nothing the
+        // person sees may differ from a run where macOS answered every time.
+        for seconds in stride(from: 0.0, through: 40.0, by: 10.0) {
+            let policy = seconds == 10 ? unknown : engaged
+            let expected = steady.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: engaged)
+            )
+            let actual = interrupted.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: policy)
+            )
+            #expect(actual == expected, "at \(seconds) s")
+        }
+        #expect(
+            interrupted.resolve(
+                optimizedDischargeSnapshot(at: 50, policy: engaged)
+            ).managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+    }
+
+    /// A step in a charging-policy read sequence: the observed policy at a
+    /// moment, and the policy the tracker should explain that sample with.
+    private struct PolicyStep {
+        let seconds: TimeInterval
+        let observed: ObservedChargingPolicyStatus
+        let effective: ObservedChargingPolicyStatus?
+    }
+
+    @Test(arguments: [
+        "partial, then complete failures",
+        "complete, then partial failures",
+        "alternating failures",
+        "a known answer restarts the grace",
+    ])
+    func optimizedChargingAnswerNeverOutlivesTheGraceFromItsFirstFailure(case name: String) {
+        let engaged = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+        let unknown = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: nil
+        )
+        let steps: [PolicyStep]
+        switch name {
+        case "partial, then complete failures":
+            // The answer goes missing at 10 s, so it holds until 25 s. The
+            // limit itself is unreadable from 20 s, so it holds until 35 s.
+            steps = [
+                PolicyStep(seconds: 0, observed: engaged, effective: engaged),
+                PolicyStep(seconds: 10, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 20, observed: .unavailable, effective: engaged),
+                PolicyStep(seconds: 30, observed: .unavailable, effective: unknown),
+                PolicyStep(seconds: 40, observed: .unavailable, effective: nil),
+            ]
+        case "complete, then partial failures":
+            steps = [
+                PolicyStep(seconds: 0, observed: engaged, effective: engaged),
+                PolicyStep(seconds: 10, observed: .unavailable, effective: engaged),
+                PolicyStep(seconds: 20, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 30, observed: unknown, effective: unknown),
+            ]
+        case "alternating failures":
+            // Each kind is short, but the answer has been missing since 5 s.
+            steps = [
+                PolicyStep(seconds: 0, observed: engaged, effective: engaged),
+                PolicyStep(seconds: 5, observed: .unavailable, effective: engaged),
+                PolicyStep(seconds: 10, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 15, observed: .unavailable, effective: engaged),
+                PolicyStep(seconds: 20, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 25, observed: .unavailable, effective: unknown),
+                PolicyStep(seconds: 30, observed: unknown, effective: unknown),
+            ]
+        default:
+            steps = [
+                PolicyStep(seconds: 0, observed: engaged, effective: engaged),
+                PolicyStep(seconds: 10, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 20, observed: engaged, effective: engaged),
+                PolicyStep(seconds: 30, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 40, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 50, observed: unknown, effective: unknown),
+            ]
+        }
+
+        var tracker = PowerStateTracker(configuration: configuration)
+        for step in steps {
+            #expect(
+                tracker.resolveEffectivePolicy(step.observed, at: date(step.seconds))
+                    == step.effective,
+                "\(name), at \(step.seconds) s"
+            )
+        }
+    }
+
+    @Test
+    func optimizedChargingThatStaysUnknownStopsExplainingAfterTheGrace() {
+        var tracker = PowerStateTracker(configuration: configuration)
+        let engaged = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+        let unknown = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: nil
+        )
+
+        var resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 0, policy: engaged)
+        )
+        for seconds in stride(from: 10.0, through: 30.0, by: 10.0) {
+            resolved = tracker.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: engaged)
+            )
+        }
+        #expect(
+            resolved.managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+
+        // macOS stops answering from 40 s. Within the grace the last answer
+        // still holds.
+        resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 40, policy: unknown)
+        )
+        #expect(
+            resolved.managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+        #expect(resolved.powerDeliveryState == .normal)
+
+        // After it, unknown explains nothing, and the warning comes back.
+        for seconds in stride(from: 50.0, through: 150.0, by: 10.0) {
+            resolved = tracker.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: unknown)
+            )
+        }
+        #expect(
+            resolved.managedChargingState
+                == .limitConfigured(targetPercent: 90)
+        )
+        #expect(resolved.powerDeliveryState == .sustainedShortfall)
+    }
+
+    @Test
     func optimizedManagementWinsAtItsConfirmationBoundary() {
         var tracker = PowerStateTracker(configuration: configuration)
         let policy = ObservedChargingPolicyStatus.optimizedCharging
