@@ -19,8 +19,10 @@ enum ObservedChargingPolicyStatus: Codable, Equatable, Sendable {
     ///
     /// macOS can engage Optimized Battery Charging while a limit is set. It
     /// then delays charging below the limit, and can run the Mac from the
-    /// battery while the adapter stays connected.
-    case manualLimit(targetPercent: Int, optimizedChargingEngaged: Bool = false)
+    /// battery while the adapter stays connected. `nil` means macOS could not
+    /// say whether it is engaged: the limit still applies, but optimized
+    /// charging cannot explain anything.
+    case manualLimit(targetPercent: Int, optimizedChargingEngaged: Bool? = false)
 
     /// Optimized Battery Charging is currently engaged.
     case optimizedCharging

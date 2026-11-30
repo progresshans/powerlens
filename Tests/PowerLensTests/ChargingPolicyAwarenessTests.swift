@@ -726,6 +726,51 @@ struct ChargingPolicyAwarenessTests {
     }
 
     @Test
+    func optimizedChargingDoesNotExplainABatteryBelowItsHoldLevel() {
+        let engaged = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+
+        // Optimized Battery Charging only delays charging past 80%, with a
+        // point of tolerance.
+        #expect(
+            optimizedDischargeSnapshot(batteryLevel: 79, policy: engaged)
+                .managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+        // Lower down, a battery carrying the Mac while the charger sits idle
+        // is a delivery problem, not a charging schedule.
+        let low = optimizedDischargeSnapshot(batteryLevel: 40, policy: engaged)
+        #expect(low.managedChargingState == .limitConfigured(targetPercent: 90))
+        #expect(!low.shouldSuppressPowerDeliveryWarnings)
+        #expect(
+            optimizedDischargeSnapshot(batteryLevel: 78.9, policy: engaged)
+                .managedChargingState
+                == .limitConfigured(targetPercent: 90)
+        )
+    }
+
+    @Test
+    func unknownOptimizedChargingKeepsTheLimitBehaviour() {
+        let unknown = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: nil
+        )
+
+        // Below the limit nothing explains the discharge, so the warning stays.
+        let below = optimizedDischargeSnapshot(policy: unknown)
+        #expect(below.managedChargingState == .limitConfigured(targetPercent: 90))
+        #expect(!below.shouldSuppressPowerDeliveryWarnings)
+
+        // Above it, the limit still explains the reduction, as before the
+        // optimized charging query existed.
+        let above = optimizedDischargeSnapshot(batteryLevel: 93, policy: unknown)
+        #expect(above.managedChargingState == .reducingToLimit(targetPercent: 90))
+        #expect(above.shouldSuppressPowerDeliveryWarnings)
+    }
+
+    @Test
     func optimizedChargingDoesNotExcuseAChargerThatCannotKeepUp() {
         // The charger delivers what it can, so macOS is drawing from it.
         let snapshot = makeTelemetrySnapshot(

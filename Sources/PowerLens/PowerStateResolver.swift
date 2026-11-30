@@ -505,9 +505,13 @@ extension TelemetrySnapshot {
 
             // Optimized Battery Charging can engage below the limit. macOS
             // then stops drawing from the adapter until its own schedule
-            // resumes charging, which the limit alone does not explain.
-            if optimizedChargingEngaged,
+            // resumes charging, which the limit alone does not explain. It
+            // only delays charging past 80%, so lower down a battery carrying
+            // the Mac is not its doing and the shortfall warning stays.
+            if optimizedChargingEngaged == true,
                isAtOrBelowSelectedLimit,
+               let batteryLevel,
+               batteryLevel >= PowerStateThresholds.optimizedChargingFloorPercent,
                isRunningFromBatteryWithIdleAdapter {
                 return .optimizedDischarging(limitPercent: targetPercent)
             }
@@ -559,6 +563,9 @@ private enum PowerStateThresholds {
     static let displayDischargeCurrentA = 0.05
     static let manualLimitLowerHoldTolerancePercent = 5.0
     static let manualLimitUpperHoldTolerancePercent = 1.0
+    /// Optimized Battery Charging only delays charging past 80%. A point of
+    /// tolerance covers readings that dip just below while it holds there.
+    static let optimizedChargingFloorPercent = 79.0
     static let adapterSaturationRatio = 0.8
     static let idleAdapterInputW = 1.0
     static let clearPowerDeficitW = 5.0

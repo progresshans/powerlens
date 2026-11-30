@@ -555,6 +555,64 @@ struct PowerStateTrackerTests {
     }
 
     @Test
+    func chargerThatStartsDeliveringWithoutKeepingUpWarnsOnceTheContextEnds() throws {
+        var tracker = PowerStateTracker(configuration: configuration)
+        let policy = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+
+        var resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 0, policy: policy)
+        )
+        for seconds in stride(from: 10.0, through: 30.0, by: 10.0) {
+            resolved = tracker.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: policy)
+            )
+        }
+        #expect(
+            resolved.managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+
+        // The charger starts delivering but cannot carry the Mac, so the
+        // battery still helps: optimized charging no longer explains it.
+        func strainedSnapshot(at seconds: TimeInterval) -> TelemetrySnapshot {
+            makeTelemetrySnapshot(
+                timestamp: date(seconds),
+                batteryLevel: 86,
+                batteryVoltageV: 12.4,
+                batteryCurrentA: -1.6,
+                batteryPowerW: 20,
+                adapterInputPowerW: 20,
+                systemLoadW: 40,
+                adapterMaxPowerW: 100,
+                chargingPolicyStatus: policy
+            )
+        }
+
+        var warnedAt: TimeInterval?
+        for seconds in stride(from: 40.0, through: 120.0, by: 5.0) {
+            resolved = tracker.resolve(strainedSnapshot(at: seconds))
+            if warnedAt == nil,
+               resolved.powerDeliveryState == .sustainedShortfall {
+                warnedAt = seconds
+            }
+        }
+
+        // The confirmed managed discharge keeps its context for a while,
+        // then the usual shortfall confirmation runs: the warning comes,
+        // about half a minute after the charger started delivering.
+        let warned = try #require(warnedAt)
+        #expect(warned - 40 <= 35, "warned \(warned - 40) s after the change")
+        #expect(resolved.powerDeliveryState == .sustainedShortfall)
+        #expect(
+            resolved.managedChargingState
+                == .limitConfigured(targetPercent: 90)
+        )
+    }
+
+    @Test
     func optimizedManagementWinsAtItsConfirmationBoundary() {
         var tracker = PowerStateTracker(configuration: configuration)
         let policy = ObservedChargingPolicyStatus.optimizedCharging

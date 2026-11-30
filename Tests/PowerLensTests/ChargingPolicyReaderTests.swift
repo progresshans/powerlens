@@ -80,7 +80,7 @@ struct ChargingPolicyReaderTests {
     }
 
     @Test
-    func failedOptimizedChargingQueryUnderALimitDoesNotGuessThePolicy() {
+    func failedOptimizedChargingQueryUnderALimitKeepsTheLimit() {
         let failures: [StubError] = [
             .unsupported,
             .incompatibleSignature,
@@ -98,7 +98,15 @@ struct ChargingPolicyReaderTests {
                 using: client
             )
 
-            #expect(observation.status == .unavailable)
+            // The limit still stands; only whether optimized charging is
+            // engaged is unknown, and the failure stays visible to diagnostics.
+            #expect(
+                observation.status
+                    == .manualLimit(
+                        targetPercent: 90,
+                        optimizedChargingEngaged: nil
+                    )
+            )
             #expect(observation.diagnostic != .compatiblePowerUI)
             #expect(
                 observation.diagnostic.component

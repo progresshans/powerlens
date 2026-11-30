@@ -112,8 +112,10 @@ enum ChargingPolicyStatusResolver {
     }
 
     /// A limit does not switch Optimized Battery Charging off: macOS can
-    /// engage it below the limit. When that second query fails, the policy
-    /// is unavailable: assuming optimized charging is off would be a guess.
+    /// engage it below the limit. When that second query fails, the limit
+    /// that was read still stands, as it did before the query existed.
+    /// Whether optimized charging is engaged stays unknown rather than
+    /// guessed, and the failure is kept for diagnostics.
     private static func manualLimitObservation(
         targetPercent: Int,
         using client: any PowerUISmartChargeQuerying
@@ -128,11 +130,23 @@ enum ChargingPolicyStatusResolver {
                 diagnostic: .compatiblePowerUI
             )
         } catch let error as PowerUIQueryError {
-            return unavailableObservation(for: error)
+            return ChargingPolicyObservation(
+                status: .manualLimit(
+                    targetPercent: targetPercent,
+                    optimizedChargingEngaged: nil
+                ),
+                diagnostic: error.diagnostic()
+            )
         } catch {
-            return unavailableObservation(
-                for: error,
-                component: PowerUIRuntime.optimizedChargingContract.selectorName
+            return ChargingPolicyObservation(
+                status: .manualLimit(
+                    targetPercent: targetPercent,
+                    optimizedChargingEngaged: nil
+                ),
+                diagnostic: queryFailureDiagnostic(
+                    for: error,
+                    component: PowerUIRuntime.optimizedChargingContract.selectorName
+                )
             )
         }
     }
@@ -171,17 +185,24 @@ enum ChargingPolicyStatusResolver {
         for error: any Error,
         component: String
     ) -> ChargingPolicyObservation {
-        let error = error as NSError
-        return ChargingPolicyObservation(
+        ChargingPolicyObservation(
             status: .unavailable,
-            diagnostic: SystemCompatibilityDiagnostic(
-                subsystem: .powerUI,
-                classification: .transientFailure,
-                reason: .queryFailed,
-                component: component,
-                errorDomain: error.domain,
-                errorCode: error.code
-            )
+            diagnostic: queryFailureDiagnostic(for: error, component: component)
+        )
+    }
+
+    private static func queryFailureDiagnostic(
+        for error: any Error,
+        component: String
+    ) -> SystemCompatibilityDiagnostic {
+        let error = error as NSError
+        return SystemCompatibilityDiagnostic(
+            subsystem: .powerUI,
+            classification: .transientFailure,
+            reason: .queryFailed,
+            component: component,
+            errorDomain: error.domain,
+            errorCode: error.code
         )
     }
 }
