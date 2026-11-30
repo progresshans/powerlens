@@ -91,11 +91,55 @@ struct PowerFlowGraph: Equatable, Sendable {
     }
 }
 
+/// The S-curve every strand follows: it leaves its start level, eases across,
+/// and arrives level at its end. `PowerFlowRibbonDiagram` strokes it, and the
+/// layout samples it to find where strands part.
+struct FlowCurveGeometry: Sendable {
+    let start: CGPoint
+    let end: CGPoint
+    let control1: CGPoint
+    let control2: CGPoint
+
+    init(start: CGPoint, end: CGPoint) {
+        let reach = max(12, (end.x - start.x) * 0.5)
+        self.start = start
+        self.end = end
+        control1 = CGPoint(x: start.x + reach, y: start.y)
+        control2 = CGPoint(x: end.x - reach, y: end.y)
+    }
+
+    func point(at t: CGFloat) -> CGPoint {
+        let u = 1 - t
+        let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+        return CGPoint(
+            x: a * start.x + b * control1.x + c * control2.x + d * end.x,
+            y: a * start.y + b * control1.y + c * control2.y + d * end.y
+        )
+    }
+
+    /// The curve's height where it crosses `x`, found by bisection: x only
+    /// grows along the curve.
+    func y(atX x: CGFloat) -> CGFloat {
+        var low: CGFloat = 0
+        var high: CGFloat = 1
+        for _ in 0..<24 {
+            let mid = (low + high) / 2
+            if point(at: mid).x < x {
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        return point(at: (low + high) / 2).y
+    }
+}
+
 /// Where each label and ribbon sits for a given canvas size. Pure geometry so
 /// the widths and anchors can be checked without rendering.
 ///
-/// Ribbons are rounded strokes that start just past their source label and
-/// end just before their destination label. Width grows with the square root
+/// Ribbons are rounded strokes. Every strand on a side starts or ends on one
+/// line, just past the widest label there, so the two strands of a split run
+/// the same length whatever their labels say. Width grows with the square root
 /// of watts, so a 40W flow reads heavier than a 5W one without becoming a slab.
 struct PowerFlowRibbonLayout: Equatable, Sendable {
     struct Metrics: Equatable, Sendable {
@@ -124,8 +168,23 @@ struct PowerFlowRibbonLayout: Equatable, Sendable {
         /// Nothing could be measured on this route yet. Drawn as a quiet
         /// dotted line.
         let isResting: Bool
+        /// Where the colour turns from the source hue to the destination hue,
+        /// as fractions of the run from `start.x` to `end.x`. Strands that
+        /// leave one source together keep its hue until they part, and strands
+        /// that meet at one destination arrive in its hue where they join, so
+        /// a shared stretch reads as one strand instead of two layers.
+        var blendStart: CGFloat = 0
+        var blendEnd: CGFloat = 1
 
         var id: String { "\(from)-\(to)" }
+
+        /// How far along the run from `start.x` to `end.x` the point `x` is.
+        func fraction(atX x: CGFloat) -> CGFloat {
+            guard end.x > start.x else {
+                return 0
+            }
+            return min(1, max(0, (x - start.x) / (end.x - start.x)))
+        }
     }
 
     static let restingWidth: CGFloat = 2
@@ -146,6 +205,11 @@ struct PowerFlowRibbonLayout: Equatable, Sendable {
         func labelWidth(_ endpoint: PowerFlowGraph.Endpoint) -> CGFloat {
             min(labelWidths[endpoint] ?? metrics.labelWidth, size.width * 0.38)
         }
+        // The widest label on each side sets one line for all its strands.
+        // Each label keeps its place, so a narrower one sits a little further
+        // from its strand.
+        let sourceEdge = graph.sources.map { labelWidth($0.endpoint) }.max() ?? metrics.labelWidth
+        let destinationEdge = graph.destinations.map { labelWidth($0.endpoint) }.max() ?? metrics.labelWidth
 
         let sourceCenters = centers(graph.sources.count)
         let destinationCenters = centers(graph.destinations.count)
@@ -154,21 +218,21 @@ struct PowerFlowRibbonLayout: Equatable, Sendable {
 
         func start(_ endpoint: PowerFlowGraph.Endpoint) -> CGPoint? {
             graph.sources.firstIndex { $0.endpoint == endpoint }.map {
-                CGPoint(x: labelWidth(endpoint) + metrics.gap, y: sourceCenters[$0])
+                CGPoint(x: sourceEdge + metrics.gap, y: sourceCenters[$0])
             }
         }
         func end(_ endpoint: PowerFlowGraph.Endpoint) -> CGPoint? {
             graph.destinations.firstIndex { $0.endpoint == endpoint }.map {
-                CGPoint(x: size.width - labelWidth(endpoint) - metrics.gap, y: destinationCenters[$0])
+                CGPoint(x: size.width - destinationEdge - metrics.gap, y: destinationCenters[$0])
             }
         }
 
-        var ribbons = graph.links.compactMap { link -> Ribbon? in
+        var ribbons = Self.blended(graph.links.compactMap { link -> Ribbon? in
             guard let start = start(link.from), let end = end(link.to) else {
                 return nil
             }
             return Ribbon(from: link.from, to: link.to, start: start, end: end, width: metrics.width(for: link.watts), isResting: false)
-        }
+        })
 
         if let source = graph.sources.first, let origin = start(source.endpoint) {
             for destination in graph.destinations
@@ -187,5 +251,51 @@ struct PowerFlowRibbonLayout: Equatable, Sendable {
             }
         }
         self.ribbons = ribbons
+    }
+
+    /// Sets where each strand turns colour. Strands from one source keep its
+    /// hue until they part, and strands into one destination take its hue
+    /// where they join.
+    private static func blended(_ ribbons: [Ribbon]) -> [Ribbon] {
+        ribbons.map { ribbon in
+            var ribbon = ribbon
+            for other in ribbons where other.id != ribbon.id {
+                if other.from == ribbon.from {
+                    let parted = boundary(ribbon, other, apartAfter: true)
+                    ribbon.blendStart = max(ribbon.blendStart, ribbon.fraction(atX: parted))
+                }
+                if other.to == ribbon.to {
+                    let joined = boundary(ribbon, other, apartAfter: false)
+                    ribbon.blendEnd = min(ribbon.blendEnd, ribbon.fraction(atX: joined))
+                }
+            }
+            ribbon.blendEnd = max(ribbon.blendEnd, ribbon.blendStart)
+            return ribbon
+        }
+    }
+
+    /// The x where two strands' strokes part or meet. They touch while their
+    /// centre lines are closer than half their widths added together. A split
+    /// starts together and comes apart (`apartAfter`); a merge starts apart and
+    /// comes together.
+    private static func boundary(_ a: Ribbon, _ b: Ribbon, apartAfter: Bool) -> CGFloat {
+        let curveA = FlowCurveGeometry(start: a.start, end: a.end)
+        let curveB = FlowCurveGeometry(start: b.start, end: b.end)
+        let touching = (a.width + b.width) / 2
+        var low = max(a.start.x, b.start.x)
+        var high = min(a.end.x, b.end.x)
+        guard high > low else {
+            return low
+        }
+        for _ in 0..<24 {
+            let mid = (low + high) / 2
+            let isApart = abs(curveA.y(atX: mid) - curveB.y(atX: mid)) >= touching
+            if isApart == apartAfter {
+                high = mid
+            } else {
+                low = mid
+            }
+        }
+        return (low + high) / 2
     }
 }
