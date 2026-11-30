@@ -39,22 +39,37 @@ struct ProcessEnergySamplerTests {
     @Test
     func realSnapshotReportsCPUTimeInNanoseconds() throws {
         let pid = getpid()
-        func processNanoseconds() throws -> UInt64 {
+        func processClock() -> UInt64 {
+            clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+        }
+        func snapshotNanoseconds() throws -> UInt64 {
             try #require(ProcessEnergySampler.captureProcessSnapshot().first { $0.pid == pid }).cpuNanoseconds
         }
 
-        // Burn 0.2 s of this thread's CPU time, measured by a clock that is
-        // documented in nanoseconds, and compare with what the sampler reads.
-        let before = try processNanoseconds()
+        // Each snapshot reads this process's CPU time at some moment inside its
+        // own bracket of a clock that is documented in nanoseconds.
+        let p0 = processClock()
+        let before = try snapshotNanoseconds()
+        let p1 = processClock()
+
+        // Burn 0.2 s of this thread's CPU time between the two snapshots.
         let threadStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         var value = 1.0
         while clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - threadStart < 200_000_000 {
             value += sin(value)
         }
-        let measured = try processNanoseconds() - before
 
-        // Ticks read as nanoseconds would come to about 4.8 ms.
-        #expect(measured >= 190_000_000, "measured \(measured) ns, value \(value)")
+        let p2 = processClock()
+        let after = try snapshotNanoseconds()
+        let p3 = processClock()
+        let measured = after - before
+
+        // Ticks read as nanoseconds would come to about 1/42 of the bracket,
+        // and converting twice to about 42 times it. A millisecond of slack
+        // covers the two clocks sampling running threads a moment apart.
+        let slack: UInt64 = 1_000_000
+        #expect(measured + slack >= p2 - p1, "measured \(measured) ns, bracket \(p2 - p1)...\(p3 - p0), value \(value)")
+        #expect(measured <= p3 - p0 + slack, "measured \(measured) ns, bracket \(p2 - p1)...\(p3 - p0)")
     }
 
     @Test(arguments: [1.0, 3_600.0])
