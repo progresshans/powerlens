@@ -4,6 +4,12 @@ All notable changes to PowerLens will be documented in this file.
 
 PowerLens uses `0.x` versioning until the first stable `1.0` release.
 
+## [Unreleased]
+
+### Fixed
+
+- Using Significant Energy in the popover now ranks apps by CPU load correctly. CPU time was read in the wrong unit, so apps were ordered almost entirely by how often they woke the processor.
+
 ## [0.9.7] - 2026-11-26
 
 ### Added

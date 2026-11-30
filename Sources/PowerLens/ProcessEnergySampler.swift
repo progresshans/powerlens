@@ -176,7 +176,30 @@ actor ProcessEnergySampler: ProcessEnergySampling {
 
     // MARK: - System access
 
-    private static func captureProcessSnapshot() -> [ProcessEnergyProcessSample] {
+    /// The host's Mach time scale, read once.
+    private static let machTimebase: (numer: UInt32, denom: UInt32) = {
+        var info = mach_timebase_info_data_t()
+        guard mach_timebase_info(&info) == KERN_SUCCESS, info.numer > 0, info.denom > 0 else {
+            return (1, 1)
+        }
+        return (info.numer, info.denom)
+    }()
+
+    /// `proc_pid_rusage` counts CPU time in Mach time units, not nanoseconds.
+    /// On Apple silicon a unit is a 24 MHz tick, 125/3 ns. Read as
+    /// nanoseconds, CPU load came out about 42 times too low, and idle
+    /// wakeups decided the ranking.
+    static func nanoseconds(fromMachTime time: UInt64, numer: UInt32, denom: UInt32) -> UInt64 {
+        let divisor = UInt64(max(denom, 1))
+        let (high, low) = time.multipliedFullWidth(by: UInt64(numer))
+        // Only centuries of CPU time would not fit.
+        guard high < divisor else {
+            return .max
+        }
+        return divisor.dividingFullWidth((high, low)).quotient
+    }
+
+    static func captureProcessSnapshot() -> [ProcessEnergyProcessSample] {
         runningPIDs().compactMap { pid in
             guard let sample = metrics(pid: pid) else {
                 return nil
@@ -218,7 +241,11 @@ actor ProcessEnergySampler: ProcessEnergySampling {
         }
 
         return Sample(
-            cpuNanoseconds: usage.ri_user_time + usage.ri_system_time,
+            cpuNanoseconds: nanoseconds(
+                fromMachTime: usage.ri_user_time + usage.ri_system_time,
+                numer: machTimebase.numer,
+                denom: machTimebase.denom
+            ),
             idleWakeups: usage.ri_pkg_idle_wkups
         )
     }
