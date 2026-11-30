@@ -35,6 +35,7 @@ struct ProcessEnergyProcessSample: Sendable {
 /// multi-process apps (browsers and their renderers, for example) are counted
 /// together. CPU usage is the dominant, publicly measurable proxy for energy
 /// impact; true per-app wattage is not exposed by a public macOS API.
+/// PowerLens itself, helpers inside its bundle included, is left out.
 actor ProcessEnergySampler: ProcessEnergySampling {
     private static let performanceLog = OSLog(
         subsystem: "com.progresshans.powerlens",
@@ -53,6 +54,10 @@ actor ProcessEnergySampler: ProcessEnergySampling {
     private let minimumSampleInterval: TimeInterval
     private let limit: Int
     private let minimumImpact: Double
+    /// PowerLens's own bundle. Sampling runs only while the popover or the
+    /// Dashboard is open, and PowerLens works harder while they are, so
+    /// ranking it would mostly measure the act of looking.
+    private let excludedAppPath: String?
     private let snapshotProvider: @Sendable () -> [ProcessEnergyProcessSample]
 
     private var previous: [pid_t: Sample] = [:]
@@ -67,6 +72,7 @@ actor ProcessEnergySampler: ProcessEnergySampling {
         self.minimumSampleInterval = minimumSampleInterval
         self.limit = limit
         self.minimumImpact = minimumImpact
+        self.excludedAppPath = Self.ownBundlePath
         self.snapshotProvider = Self.captureProcessSnapshot
     }
 
@@ -74,13 +80,22 @@ actor ProcessEnergySampler: ProcessEnergySampling {
         minimumSampleInterval: TimeInterval,
         limit: Int = 3,
         minimumImpact: Double = 0.1,
+        excludedAppPath: String? = nil,
         snapshotProvider: @escaping @Sendable () -> [ProcessEnergyProcessSample]
     ) {
         self.minimumSampleInterval = minimumSampleInterval
         self.limit = limit
         self.minimumImpact = minimumImpact
+        self.excludedAppPath = excludedAppPath
         self.snapshotProvider = snapshotProvider
     }
+
+    /// This app's bundle as `proc_pidpath` reports it, or nil when it does not
+    /// run from a bundle (under `swift run`, for example).
+    private static let ownBundlePath: String? = {
+        let url = Bundle.main.bundleURL.resolvingSymlinksInPath()
+        return url.pathExtension == "app" ? url.path : nil
+    }()
 
     /// Discards the previous observation without scanning processes. A resumed
     /// sample establishes a fresh baseline instead of averaging across a pause.
@@ -131,7 +146,8 @@ actor ProcessEnergySampler: ProcessEnergySampling {
             guard wallSeconds > 0,
                   let previousSample = previous[process.pid],
                   sample.cpuNanoseconds >= previousSample.cpuNanoseconds,
-                  let appPath = process.appPath else {
+                  let appPath = process.appPath,
+                  appPath != excludedAppPath else {
                 continue
             }
 

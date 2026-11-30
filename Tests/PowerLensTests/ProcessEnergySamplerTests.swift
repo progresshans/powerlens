@@ -72,6 +72,45 @@ struct ProcessEnergySamplerTests {
         #expect(measured <= p3 - p0 + slack, "measured \(measured) ns, bracket \(p2 - p1)...\(p3 - p0)")
     }
 
+    @Test
+    func powerLensItselfIsLeftOutOfTheRanking() async {
+        let calls = LockedCallCounter()
+        let sampler = ProcessEnergySampler(
+            minimumSampleInterval: 10,
+            excludedAppPath: "/Applications/PowerLens.app",
+            snapshotProvider: {
+                let call = UInt64(calls.next())
+                return [
+                    // PowerLens and a helper inside its bundle are the busiest.
+                    ProcessEnergyProcessSample(
+                        pid: 7,
+                        cpuNanoseconds: call * 5_000_000_000,
+                        idleWakeups: call * 100,
+                        appPath: "/Applications/PowerLens.app"
+                    ),
+                    ProcessEnergyProcessSample(
+                        pid: 8,
+                        cpuNanoseconds: call * 3_000_000_000,
+                        idleWakeups: 0,
+                        appPath: "/Applications/PowerLens.app"
+                    ),
+                    ProcessEnergyProcessSample(
+                        pid: 42,
+                        cpuNanoseconds: call * 1_000_000_000,
+                        idleWakeups: 0,
+                        appPath: "/Applications/Test.app"
+                    ),
+                ]
+            }
+        )
+        let start = Date(timeIntervalSince1970: 2_000_000_000)
+
+        _ = await sampler.sample(now: start)
+        let measured = await sampler.sample(now: start.addingTimeInterval(10))
+
+        #expect(measured.map(\.name) == ["Test"])
+    }
+
     @Test(arguments: [1.0, 3_600.0])
     func resetDiscardsCachedResultsAndStartsAFreshBaseline(pause: TimeInterval) async {
         let sequence = LockedProcessSampleSequence()
@@ -99,6 +138,18 @@ struct ProcessEnergySamplerTests {
         #expect(sequence.callCount == 4)
         #expect(measured.count == 1)
         #expect(abs((measured.first?.energyImpact ?? 0) - 10) < 0.001)
+    }
+}
+
+private final class LockedCallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+
+    func next() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        calls += 1
+        return calls
     }
 }
 
