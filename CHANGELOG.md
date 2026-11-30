@@ -14,6 +14,10 @@ PowerLens uses `0.x` versioning until the first stable `1.0` release.
 
 - The power flow now starts or ends its strands on one line even when the labels differ in width. Where strands split or meet, the shared stretch is drawn as one strand instead of two overlapping layers of color, glow, and moving light.
 
+### Fixed
+
+- Using Significant Energy in the popover now ranks apps by CPU load correctly. CPU time was read in the wrong unit, so apps were ordered almost entirely by how often they woke the processor.
+
 ## [0.9.7] - 2026-11-26
 
 ### Added
