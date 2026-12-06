@@ -18,6 +18,10 @@ protocol TelemetryPlatformAccessing {
     func readPowerSourceDescription() -> [String: Any]
     func readAdapterDetails() -> [String: Any]
     func readBatteryRegistry() -> [String: Any]
+    /// Names of the USB devices plugged into each USB-C port, keyed by the
+    /// port number that `PowerOutDetails` reports as `PortIndex`. Nil when the
+    /// registry cannot be read.
+    func readUSBDeviceNamesByPort() -> [Int: String]?
     func readEnvironment() -> TelemetryReadEnvironment
 }
 
@@ -83,6 +87,70 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
         return dictionary
     }
 
+    /// Walks from each USB device up to the `usb-drd` controller it hangs
+    /// from. That controller and the port's power node carry the same
+    /// `port-number`, which is the `PortIndex` in `PowerOutDetails`. Devices
+    /// behind a hub are left out; the hub names the port. A device that only
+    /// draws power, or that reaches the Mac through a Thunderbolt tunnel, has
+    /// no such controller and leaves its port unnamed.
+    func readUSBDeviceNamesByPort() -> [Int: String]? {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &iterator)
+            == KERN_SUCCESS else {
+            return nil
+        }
+        defer { IOObjectRelease(iterator) }
+
+        var names: [Int: [String]] = [:]
+        while case let device = IOIteratorNext(iterator), device != 0 {
+            defer { IOObjectRelease(device) }
+            guard let port = Self.usbPortNumber(above: device),
+                  let name = Self.usbDeviceName(device) else {
+                continue
+            }
+            names[port, default: []].append(name)
+        }
+        return names.mapValues(USBPortDeviceNames.label)
+    }
+
+    private static func usbDeviceName(_ device: io_registry_entry_t) -> String? {
+        for key in ["USB Product Name", "kUSBProductString"] {
+            if let name = IORegistryEntryCreateCFProperty(device, key as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? String,
+               !name.trimmingCharacters(in: .whitespaces).isEmpty {
+                return name
+            }
+        }
+        return nil
+    }
+
+    /// The port number of the controller above `device`, or nil when another
+    /// USB device sits between them.
+    private static func usbPortNumber(above device: io_registry_entry_t) -> Int? {
+        var entry = device
+        IOObjectRetain(entry)
+        defer { IOObjectRelease(entry) }
+        for _ in 0..<8 {
+            var parent: io_registry_entry_t = 0
+            guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS else {
+                return nil
+            }
+            IOObjectRelease(entry)
+            entry = parent
+            if IOObjectConformsTo(entry, "IOUSBHostDevice") != 0 {
+                return nil
+            }
+            let type = IORegistryEntryCreateCFProperty(entry, "device_type" as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? Data
+            if type.map(USBPortDeviceNames.isUSBDRD) == true {
+                let number = IORegistryEntryCreateCFProperty(entry, "port-number" as CFString, kCFAllocatorDefault, 0)?
+                    .takeRetainedValue() as? Data
+                return number.flatMap(USBPortDeviceNames.portNumber)
+            }
+        }
+        return nil
+    }
+
     func readEnvironment() -> TelemetryReadEnvironment {
         let frontmostApp = NSWorkspace.shared.frontmostApplication
         return TelemetryReadEnvironment(
@@ -93,6 +161,29 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
                 localizedName: frontmostApp?.localizedName
             )
         )
+    }
+}
+
+/// Decodes the device-tree values that tie a USB device to its port.
+enum USBPortDeviceNames {
+    /// `device_type` is a NUL-terminated C string.
+    static func isUSBDRD(_ data: Data) -> Bool {
+        String(decoding: data.prefix { $0 != 0 }, as: UTF8.self) == "usb-drd"
+    }
+
+    /// `port-number` is a little-endian 32-bit integer.
+    static func portNumber(_ data: Data) -> Int? {
+        guard data.count >= 4 else {
+            return nil
+        }
+        let value = data.prefix(4).enumerated().reduce(0) { $0 | Int($1.element) << (8 * $1.offset) }
+        return value > 0 ? value : nil
+    }
+
+    /// A USB 3 hub shows up once per speed, so repeated names are dropped.
+    /// Sorted, so the label does not change with the registry's order.
+    static func label(_ names: [String]) -> String {
+        Set(names).sorted().joined(separator: ", ")
     }
 }
 

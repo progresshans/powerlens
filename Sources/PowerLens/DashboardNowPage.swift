@@ -36,6 +36,9 @@ struct DashboardNowPage: View {
                         LegendItem(title: L10n.text("flow.node.charger"), color: LensPalette.charger)
                         LegendItem(title: L10n.text("flow.node.battery"), color: LensPalette.battery)
                         LegendItem(title: L10n.text("flow.node.mac"), color: LensPalette.mac)
+                        if graph.destinations.contains(where: { $0.endpoint == .devices }) {
+                            LegendItem(title: L10n.text("flow.node.devices"), color: LensPalette.devices)
+                        }
                     }
                 }
                 PowerFlowRibbonDiagram(
@@ -53,7 +56,7 @@ struct DashboardNowPage: View {
             HStack(alignment: .top, spacing: 16) {
                 batteryCard(snapshot, tile: presentation.battery)
                 chargerCard(usage: presentation.charger)
-                macCard(readings: readings)
+                macCard(macPower: presentation.macPower)
             }
             .fixedSize(horizontal: false, vertical: true)
             .opacity(presentation.isAwaitingSource ? 0.4 : 1)
@@ -87,6 +90,9 @@ struct DashboardNowPage: View {
         readings: PowerFlowReadings
     ) -> [PowerFlowGraph.Endpoint: String] {
         var notes: [PowerFlowGraph.Endpoint: String] = [.mac: L10n.text("flow.note.mac")]
+        if graph.destinations.contains(where: { $0.endpoint == .devices }) {
+            notes[.devices] = L10n.text("flow.note.devices")
+        }
         if let rated = snapshot.adapterMaxPowerW, rated > 0, let input = readings.inputPower {
             notes[.charger] = L10n.tr(
                 "flow.note.ofRated",
@@ -139,7 +145,7 @@ struct DashboardNowPage: View {
         }
     }
 
-    private func macCard(readings: PowerFlowReadings) -> some View {
+    private func macCard(macPower: DisplayedPowerMeasurement?) -> some View {
         let values = recentPower.compactMap(\.systemW)
         let average = values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
 
@@ -147,7 +153,7 @@ struct DashboardNowPage: View {
             title: L10n.text("ui.metric.systemLoad"),
             systemImage: "laptopcomputer",
             iconTint: LensPalette.mac,
-            value: readings.systemPower?.formatted ?? L10n.text("common.none"),
+            value: macPower?.formatted ?? L10n.text("common.none"),
             caption: recentHistory.hasReadFailure ? L10n.text("tile.mac.historyUnavailable")
                 : average.map { L10n.tr("tile.mac.average", Formatters.power($0)) } ?? L10n.text("tile.mac.collecting")
         ) {

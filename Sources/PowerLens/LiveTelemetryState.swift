@@ -88,6 +88,8 @@ struct LivePowerPresentation {
     let status: PowerStatusPresentation
     let readings: PowerFlowReadings
     let graph: PowerFlowGraph
+    /// The Mac's own use, matching the Mac node in `graph`.
+    let macPower: DisplayedPowerMeasurement?
     let tooltip: String
     let battery: MetricTilePresentation
     let health: MetricTilePresentation
@@ -103,6 +105,7 @@ struct LivePowerPresentation {
         self.readings = readings
         tooltip = existingTooltip ?? PowerFlowTooltip.text(snapshot: snapshot, readings: readings)
         graph = PowerFlowGraph(model: PowerFlowPresentationModel(snapshot: snapshot, readings: readings))
+        macPower = PowerFlowPresentationModel.macPower(snapshot: snapshot, readings: readings)
         status = isAwaitingSource ? .sourceTransition
             : PowerStatusPresentation(snapshot: snapshot, resolvedState: resolvedState, readings: readings)
         battery = .battery(snapshot: snapshot, resolvedState: resolvedState)

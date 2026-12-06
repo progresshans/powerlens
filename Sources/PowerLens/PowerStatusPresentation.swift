@@ -29,6 +29,7 @@ struct PowerStatusPresentation: Equatable, Sendable {
 
     init(snapshot: TelemetrySnapshot, resolvedState: ResolvedPowerState?, readings suppliedReadings: PowerFlowReadings? = nil) {
         let readings = suppliedReadings ?? PowerFlowReadings(snapshot: snapshot)
+        let macPower = PowerFlowPresentationModel.macPower(snapshot: snapshot, readings: readings)
 
         if !snapshot.externalConnected {
             tone = .neutral
@@ -39,8 +40,8 @@ struct PowerStatusPresentation: Equatable, Sendable {
             } else {
                 title = snapshot.statusHeadline(resolvedState: resolvedState)
             }
-            if let system = readings.systemPower {
-                subtitle = L10n.tr("status.subtitle.macUsing", system.formatted)
+            if let macPower {
+                subtitle = L10n.tr("status.subtitle.macUsing", macPower.formatted)
             } else {
                 subtitle = snapshot.statusSubheadline(resolvedState: resolvedState)
             }
@@ -90,9 +91,9 @@ struct PowerStatusPresentation: Equatable, Sendable {
         case .charging:
             title = L10n.text("status.title.charging")
             if readings.state == .charging,
-               let system = readings.systemPower,
+               let macPower,
                let battery = readings.batteryPower {
-                subtitle = L10n.tr("status.subtitle.chargingSplit", system.formatted, battery.formatted)
+                subtitle = L10n.tr("status.subtitle.chargingSplit", macPower.formatted, battery.formatted)
             } else {
                 subtitle = snapshot.statusSubheadline(resolvedState: resolvedState)
             }

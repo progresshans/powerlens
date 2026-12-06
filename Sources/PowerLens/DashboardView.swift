@@ -86,7 +86,7 @@ struct DashboardView: View {
     private func sidebarStatus(_ snapshot: TelemetrySnapshot, presentation: LivePowerPresentation) -> some View {
         let status = presentation.status
         let battery = presentation.battery
-        let mac = presentation.readings.systemPower?.formatted ?? L10n.text("common.none")
+        let mac = presentation.macPower?.formatted ?? L10n.text("common.none")
 
         return VStack(alignment: .leading, spacing: 6) {
             StatusCapsule(title: status.capsuleTitle, systemImage: status.capsuleSymbol, tone: status.tone)

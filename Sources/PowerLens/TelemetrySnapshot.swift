@@ -97,6 +97,38 @@ struct DiagnosticItem: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Power a USB-C port supplies to a connected device, such as a phone.
+///
+/// macOS averages it over about a minute and may report a port for up to a
+/// minute after its device is unplugged.
+struct PortPowerOutput: Codable, Equatable, Sendable {
+    let portIndex: Int?
+    let watts: Double
+    let voltageV: Double?
+    let currentA: Double?
+    /// The power macOS set aside for the device on this port.
+    let allocatedW: Double?
+    /// The USB device on this port, such as "iPhone". Nil for a device that
+    /// only draws power.
+    let deviceName: String?
+
+    init(
+        portIndex: Int?,
+        watts: Double,
+        voltageV: Double?,
+        currentA: Double?,
+        allocatedW: Double?,
+        deviceName: String? = nil
+    ) {
+        self.portIndex = portIndex
+        self.watts = watts
+        self.voltageV = voltageV
+        self.currentA = currentA
+        self.allocatedW = allocatedW
+        self.deviceName = deviceName
+    }
+}
+
 struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let timestamp: Date
@@ -146,6 +178,12 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
     /// PowerLens strips it before persistence because the first version of this
     /// feature is presentation-only.
     let chargingPolicyStatus: ObservedChargingPolicyStatus?
+    /// Ports supplying power to connected devices. Nil when the reading is
+    /// unavailable, empty when no port supplies power. Not saved in history.
+    let portPowerOutputs: [PortPowerOutput]?
+    /// USB devices plugged in moments ago whose power macOS has not reported
+    /// yet. Not saved in history.
+    let pendingPortOutputs: [PendingPortOutput]?
 
     var batteryPowerIsDerived: Bool {
         batteryPowerSource?.isDerived == true
@@ -185,7 +223,9 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
         serialNumber: String?,
         frontmostAppBundleID: String? = nil,
         frontmostAppName: String?,
-        chargingPolicyStatus: ObservedChargingPolicyStatus? = nil
+        chargingPolicyStatus: ObservedChargingPolicyStatus? = nil,
+        portPowerOutputs: [PortPowerOutput]? = nil,
+        pendingPortOutputs: [PendingPortOutput]? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -221,6 +261,8 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
         self.frontmostAppBundleID = frontmostAppBundleID
         self.frontmostAppName = frontmostAppName
         self.chargingPolicyStatus = chargingPolicyStatus
+        self.portPowerOutputs = portPowerOutputs
+        self.pendingPortOutputs = pendingPortOutputs
     }
 
     func withChargingPolicyStatus(
@@ -260,7 +302,9 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
             serialNumber: serialNumber,
             frontmostAppBundleID: frontmostAppBundleID,
             frontmostAppName: frontmostAppName,
-            chargingPolicyStatus: chargingPolicyStatus
+            chargingPolicyStatus: chargingPolicyStatus,
+            portPowerOutputs: portPowerOutputs,
+            pendingPortOutputs: pendingPortOutputs
         )
     }
 }

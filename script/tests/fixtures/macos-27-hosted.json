@@ -101,6 +101,10 @@
         "state": "notAttempted"
       },
       {
+        "path": "PowerOutDetails",
+        "state": "notAttempted"
+      },
+      {
         "path": "PowerTelemetryData.BatteryPower",
         "state": "notAttempted"
       },

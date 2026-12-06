@@ -36,8 +36,9 @@ struct PowerFlowRibbonDiagram: View {
     private var height: CGFloat {
         let rows = max(graph.sources.count, graph.destinations.count)
         switch style {
-        case .compact: return rows > 1 ? 104 : 60
-        case .large: return rows > 1 ? 200 : 120
+        // Each row past the second adds the same room as the second did.
+        case .compact: return rows > 1 ? 104 + CGFloat(rows - 2) * 44 : 60
+        case .large: return rows > 1 ? 200 + CGFloat(rows - 2) * 70 : 120
         }
     }
 
@@ -171,6 +172,10 @@ struct PowerFlowRibbonDiagram: View {
             BatterySymbol.name(level: batteryLevel, isCharging: graph.state == .charging)
         case .mac:
             "laptopcomputer"
+        case .devices:
+            "cable.connector"
+        case .merge, .split:
+            ""
         }
     }
 
@@ -185,6 +190,8 @@ struct PowerFlowRibbonDiagram: View {
         case .charger: L10n.text("flow.node.charger")
         case .battery: L10n.text("flow.node.battery")
         case .mac: L10n.text("flow.node.mac")
+        case .devices: L10n.text("flow.node.devices")
+        case .merge, .split: ""
         }
     }
 
@@ -193,6 +200,9 @@ struct PowerFlowRibbonDiagram: View {
         case .charger: LensPalette.charger
         case .battery: LensPalette.battery
         case .mac: LensPalette.mac
+        case .devices: LensPalette.devices
+        // The gathered strand carries everything the Mac draws.
+        case .merge, .split: LensPalette.mac
         }
     }
 

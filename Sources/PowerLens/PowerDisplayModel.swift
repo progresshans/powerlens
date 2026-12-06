@@ -360,8 +360,10 @@ extension TelemetrySnapshot {
         return managedChargingHeadline(for: managedState) != nil
     }
 
+    /// What the Mac itself uses, as the flow's Mac node shows it: power going
+    /// out to connected USB-C devices is not counted.
     var primaryDisplayedPower: DisplayedPowerMeasurement? {
-        PowerFlowReadings(snapshot: self).systemPower
+        PowerFlowPresentationModel.macPower(snapshot: self, readings: PowerFlowReadings(snapshot: self))
     }
 
     var menuBarTitle: String {

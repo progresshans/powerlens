@@ -58,6 +58,20 @@ enum TelemetrySystemContract {
         case serial = "Serial"
         case permanentFailureStatus = "PermanentFailureStatus"
         case batteryData = "BatteryData"
+        /// One dictionary per USB-C port that powers a connected device.
+        /// The key is absent while no port supplies power.
+        case powerOutDetails = "PowerOutDetails"
+    }
+
+    /// Keys inside each `PowerOutDetails` entry, in mW, mV, and mA. macOS
+    /// refreshes them about once a minute and can keep a port's last reading
+    /// for up to a minute after its device is unplugged.
+    enum PowerOutDetailsKey: String, CaseIterable, Sendable {
+        case portIndex = "PortIndex"
+        case watts = "Watts"
+        case voltage = "AdapterVoltage"
+        case current = "Current"
+        case allocatedPower = "USBWakePoolPowermW"
     }
 
     /// macOS 27.2 publishes capacities only inside `BatteryData`; earlier

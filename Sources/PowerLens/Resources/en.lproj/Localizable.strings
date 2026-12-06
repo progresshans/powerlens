@@ -233,6 +233,13 @@
 "ui.flow.tooltip.displayBattery" = "Display calculation: battery %@ = system %@";
 "ui.flow.tooltip.inputFromAnchor" = "The displayed input is calculated from the system reference by adding or subtracting the battery flow, not taken from the original input.";
 "ui.flow.tooltip.smcTiming" = "SMC power readings can update at different times, so the calculated input can differ from the original input.";
+"ui.flow.tooltip.devicesSplit" = "Display calculation: Mac %1$@ = system %2$@ − connected devices %3$@";
+"ui.flow.tooltip.devicesNotSplit" = "Connected devices report %@, which the current system reading cannot cover, so the Mac shows the whole reading.";
+"ui.flow.tooltip.devicesMerged" = "With both the charger and the battery supplying power, the flow gathers them into one strand and then divides it. The sensors cannot tell which one feeds the ports.";
+"ui.flow.tooltip.port" = "USB-C port %1$@: %2$@ (%3$@ × %4$@)";
+"ui.flow.tooltip.portNamed" = "%1$@ (%2$@)";
+"ui.flow.tooltip.portMeasuring" = "USB-C port %@: measuring. macOS reports a port's power about a minute after a device is plugged in.";
+"ui.flow.tooltip.portTiming" = "Port readings are averaged over about a minute and can remain for up to a minute after a device is unplugged.";
 "ui.flow.tooltip.adjust.inputFloor" = "The calculated input was below 0 W, so it is shown as 0 W and the battery value matches the system load.";
 "ui.flow.tooltip.adjust.inputRating" = "The calculated input exceeded the adapter rating (%@), so it is capped at the rating and the battery value is adjusted.";
 "ui.flow.tooltip.adjustedBatteryCharge" = "Displayed battery charge: %@ (calculated)";
@@ -396,8 +403,12 @@
 "flow.node.charger" = "Charger";
 "flow.node.battery" = "Battery";
 "flow.node.mac" = "Mac";
+"flow.node.devices" = "USB Ports";
+"ui.detail.usbPort" = "Port %@";
+"flow.value.measuring" = "Measuring";
 "flow.note.ofRated" = "%2$@ of %1$@ max";
 "flow.note.mac" = "What your Mac uses";
+"flow.note.devices" = "Going out through USB-C";
 "flow.note.batteryCharging" = "Going into the battery";
 "flow.note.batteryDischarging" = "Coming from the battery";
 "energyMode.title" = "Energy Mode";

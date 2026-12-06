@@ -20,6 +20,7 @@ enum PowerFlowTooltip {
             anchorDescription(readings),
             calculation(readings),
         ]
+        lines += deviceLines(snapshot: snapshot, readings: readings, formatter: formatter)
 
         if let inputNote = inputNote(snapshot: snapshot, readings: readings) {
             lines.append(inputNote)
@@ -66,6 +67,57 @@ enum PowerFlowTooltip {
         let headline = statusHeadline ?? "PowerLens"
         guard let body else { return headline }
         return "\(headline)\n\n\(body)"
+    }
+
+    /// How the system reading is shared with connected devices, then each
+    /// port's reading.
+    private static func deviceLines(
+        snapshot: TelemetrySnapshot,
+        readings: PowerFlowReadings,
+        formatter: NumberFormatter
+    ) -> [String] {
+        let measuring = (snapshot.pendingPortOutputs ?? []).map {
+            L10n.tr("ui.flow.tooltip.portMeasuring", L10n.tr("ui.flow.tooltip.portNamed", String($0.portIndex), $0.deviceName))
+        }
+        guard let outputs = snapshot.portPowerOutputs, !outputs.isEmpty else {
+            return measuring.isEmpty ? [] : measuring + [L10n.text("ui.flow.tooltip.portTiming")]
+        }
+        let totalW = outputs.reduce(0) { $0 + $1.watts }
+        var lines: [String] = []
+        if let split = PowerFlowPresentationModel.deviceSplit(snapshot: snapshot, readings: readings),
+           let system = readings.systemPower {
+            lines.append(L10n.tr(
+                "ui.flow.tooltip.devicesSplit",
+                split.mac.formatted,
+                system.formatted,
+                split.devices.formatted
+            ))
+            if readings.state == .underpowered {
+                lines.append(L10n.text("ui.flow.tooltip.devicesMerged"))
+            }
+        } else if readings.hasBalancedFlow, let system = readings.systemPower {
+            // Rounded as `deviceSplit` rounds them, so the note appears exactly
+            // when the ports were not taken off the Mac. A share that rounds to
+            // nothing needs no note.
+            let portTicks = outputs.map { ($0.watts * 10).rounded(.toNearestOrEven) }.filter { $0 > 0 }
+            let deviceTicks = portTicks.reduce(0, +)
+            if deviceTicks > 0, deviceTicks >= (system.watts * 10).rounded(.toNearestOrEven) {
+                lines.append(L10n.tr("ui.flow.tooltip.devicesNotSplit", rawPower(totalW, formatter: formatter)))
+            }
+        }
+        for output in outputs {
+            let port = output.portIndex.map(String.init) ?? L10n.text("common.none")
+            lines.append(L10n.tr(
+                "ui.flow.tooltip.port",
+                output.deviceName.map { L10n.tr("ui.flow.tooltip.portNamed", port, $0) } ?? port,
+                rawPower(output.watts, formatter: formatter),
+                rawMeasurement(output.voltageV, unit: "V", formatter: formatter),
+                rawMeasurement(output.currentA, unit: "A", formatter: formatter)
+            ))
+        }
+        lines += measuring
+        lines.append(L10n.text("ui.flow.tooltip.portTiming"))
+        return lines
     }
 
     private static func calculation(_ readings: PowerFlowReadings) -> String {
