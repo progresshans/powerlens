@@ -199,7 +199,7 @@ enum ProcessEnergyAccounts {
         for (coalition, appMembers) in members {
             switch resourceUsage(of: coalition) {
             case .usage(let usage):
-                guard let appPath = leadingAppPath(appMembers) else {
+                guard let appPath = leadingAppPath(appMembers, startTime: startTime(of:)) else {
                     continue
                 }
                 accounts.append(ProcessEnergyAccount(key: .coalition(coalition), appPath: appPath, energy: usage.energy))
@@ -214,11 +214,21 @@ enum ProcessEnergyAccounts {
         return accounts.isEmpty && !members.isEmpty ? nil : accounts
     }
 
-    /// The app a coalition is shown under. A coalition forms when its first
-    /// process launches and everything else joins it later, so its earliest
-    /// app process belongs to the app that launched the rest, even when that
-    /// app is a terminal that has run another bundle's binary.
-    private static func leadingAppPath(_ members: [(pid: pid_t, appPath: String)]) -> String? {
+    /// The app a coalition is shown under: the app of its earliest app
+    /// process. A coalition forms when its first process launches and the
+    /// rest join it later. Only app processes name it, so a terminal keeps
+    /// its name when it runs another bundle's binary, and Google Chrome keeps
+    /// its own although its main process runs from a code-signing clone
+    /// outside any app.
+    ///
+    /// A coalition started by a process outside any app, such as a launch
+    /// agent script driving headless Chrome, is shown under that app, and the
+    /// script's own energy is counted with it. Naming only coalitions whose
+    /// first process is an app would prevent that, but it would hide Chrome.
+    static func leadingAppPath(
+        _ members: [(pid: pid_t, appPath: String)],
+        startTime: (pid_t) -> UInt64
+    ) -> String? {
         guard let first = members.first else {
             return nil
         }
@@ -226,7 +236,7 @@ enum ProcessEnergyAccounts {
             return first.appPath
         }
         return members
-            .map { (startedAt: startTime(of: $0.pid), appPath: $0.appPath) }
+            .map { (startedAt: startTime($0.pid), appPath: $0.appPath) }
             .min { $0.startedAt < $1.startedAt }?
             .appPath
     }

@@ -193,9 +193,47 @@ struct ProcessEnergySamplerTests {
         ("/Volumes/Old.app.backup/Tool.app/Contents/MacOS/Tool", "/Volumes/Old.app.backup/Tool.app"),
         ("/Applications/Tool.appx/Contents/MacOS/Tool", nil),
         ("/bin/zsh", nil),
+        // Chrome runs its main process from a code-signing clone. It is not
+        // an app process, so it cannot rename Chrome's coalition.
+        (
+            "/private/var/folders/ab/cdefgh/X/com.google.Chrome.code_sign_clone/code_sign_clone.Ab12Cd/Google Chrome.app.bundle/Contents/MacOS/Google Chrome",
+            nil
+        ),
     ])
     func processPathsBelongToTheirOutermostApp(path: String, app: String?) {
         #expect(path.withCString { ProcessEnergyAccounts.outermostAppBundle(inPath: $0) } == app)
+    }
+
+    @Test
+    func aCoalitionIsShownUnderItsEarliestAppProcess() {
+        let terminal = "/System/Applications/Utilities/Terminal.app"
+        let xcode = "/Applications/Xcode.app"
+        let startedAt: [pid_t: UInt64] = [10: 100, 20: 200, 30: .max]
+        func leadingAppPath(_ members: [(pid: pid_t, appPath: String)]) -> String? {
+            ProcessEnergyAccounts.leadingAppPath(members) { startedAt[$0] ?? .max }
+        }
+
+        // A terminal that ran a tool from inside Xcode keeps its name, in
+        // whatever order the processes are listed.
+        #expect(leadingAppPath([(10, terminal), (20, xcode)]) == terminal)
+        #expect(leadingAppPath([(20, xcode), (10, terminal)]) == terminal)
+        // A process whose start time cannot be read sorts last.
+        #expect(leadingAppPath([(30, terminal), (20, xcode)]) == xcode)
+        #expect(leadingAppPath([]) == nil)
+    }
+
+    @Test
+    func oneAppNamesItsCoalitionWithoutReadingStartTimes() {
+        // Chrome's helpers and crash handler, without its main process.
+        let chrome = "/Applications/Google Chrome.app"
+        var startTimeReads = 0
+        let appPath = ProcessEnergyAccounts.leadingAppPath([(1, chrome), (2, chrome), (3, chrome)]) { _ in
+            startTimeReads += 1
+            return 0
+        }
+
+        #expect(appPath == chrome)
+        #expect(startTimeReads == 0)
     }
 
     // MARK: - Coalition usage
