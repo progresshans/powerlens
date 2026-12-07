@@ -653,6 +653,24 @@ struct PowerStateTrackerTests {
         let effective: ObservedChargingPolicyStatus?
     }
 
+    /// Feeds `steps` to a new tracker and checks the policy it explains each
+    /// sample with.
+    private func expectEffectivePolicies(
+        _ steps: [PolicyStep],
+        in name: String,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        var tracker = PowerStateTracker(configuration: configuration)
+        for step in steps {
+            #expect(
+                tracker.resolveEffectivePolicy(step.observed, at: date(step.seconds))
+                    == step.effective,
+                "\(name), at \(step.seconds) s",
+                sourceLocation: sourceLocation
+            )
+        }
+    }
+
     @Test(arguments: [
         "partial, then complete failures",
         "complete, then partial failures",
@@ -698,7 +716,7 @@ struct PowerStateTrackerTests {
                 PolicyStep(seconds: 25, observed: .unavailable, effective: unknown),
                 PolicyStep(seconds: 30, observed: unknown, effective: unknown),
             ]
-        default:
+        case "a known answer restarts the grace":
             steps = [
                 PolicyStep(seconds: 0, observed: engaged, effective: engaged),
                 PolicyStep(seconds: 10, observed: unknown, effective: engaged),
@@ -707,16 +725,42 @@ struct PowerStateTrackerTests {
                 PolicyStep(seconds: 40, observed: unknown, effective: engaged),
                 PolicyStep(seconds: 50, observed: unknown, effective: unknown),
             ]
+        default:
+            Issue.record("No steps for \"\(name)\"")
+            return
         }
 
-        var tracker = PowerStateTracker(configuration: configuration)
-        for step in steps {
-            #expect(
-                tracker.resolveEffectivePolicy(step.observed, at: date(step.seconds))
-                    == step.effective,
-                "\(name), at \(step.seconds) s"
-            )
-        }
+        expectEffectivePolicies(steps, in: name)
+    }
+
+    @Test
+    func anOptimizedChargingAnswerIsNeverReusedForAnotherLimit() {
+        let engaged = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+        let unknownAt80 = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 80,
+            optimizedChargingEngaged: nil
+        )
+        let unknownAt90 = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: nil
+        )
+
+        // The answer for 90 % says nothing about 80 %. Back at 90 %, still
+        // within the grace from 10 s, the earlier answer is gone too.
+        expectEffectivePolicies([
+            PolicyStep(seconds: 0, observed: engaged, effective: engaged),
+            PolicyStep(seconds: 10, observed: unknownAt80, effective: unknownAt80),
+            PolicyStep(seconds: 20, observed: unknownAt90, effective: unknownAt90),
+        ], in: "a different limit")
+        // A limit turned off and on again starts without an answer.
+        expectEffectivePolicies([
+            PolicyStep(seconds: 0, observed: engaged, effective: engaged),
+            PolicyStep(seconds: 10, observed: .inactive, effective: .inactive),
+            PolicyStep(seconds: 20, observed: unknownAt90, effective: unknownAt90),
+        ], in: "the limit turned off")
     }
 
     @Test
