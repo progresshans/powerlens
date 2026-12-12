@@ -345,9 +345,17 @@ struct PowerLensStoreTests {
             batteryPowerW: 4.2,
             adapterInputPowerW: 12.5,
             systemLoadW: 16.7,
-            chargingPolicyStatus: .manualLimit(targetPercent: 87)
+            chargingPolicyStatus: .manualLimit(targetPercent: 87),
+            portPowerOutputs: [
+                .init(portIndex: 1, watts: 3.8, voltageV: 5, currentA: 0.76, allocatedW: 5, deviceName: "Phone"),
+            ],
+            pendingPortOutputs: [.init(portIndex: 2, deviceName: "Hub")]
         )
-        let historicalSnapshot = snapshot.withChargingPolicyStatus(nil)
+        let historicalSnapshot = snapshot.historySnapshot
+        #expect(historicalSnapshot.portPowerOutputs == nil)
+        #expect(historicalSnapshot.pendingPortOutputs == nil)
+        #expect(historicalSnapshot.chargingPolicyStatus == nil)
+        #expect(historicalSnapshot.systemLoadW == 16.7)
         let historyStore = StubHistoryStore()
         let store = PowerLensStore(
             telemetryReader: StubTelemetryReader(result: TelemetryReadResult(snapshot: snapshot, activeEngine: .livePrecision)),

@@ -9,7 +9,7 @@ PowerLens uses `0.x` versioning until the first stable `1.0` release.
 ### Added
 
 - Settings > General has an Appearance option: System, Light, or Dark. It applies to the Dashboard, Settings, and the popover; the menu bar icon still follows the menu bar.
-- With More Precise, the power flow shows power going out through USB-C to connected devices, such as a charging phone, as one USB Ports strand beside the Mac. Show Details lists each port with the name of the USB device on it and its power. macOS reports a port about a minute after a device is plugged in, so the device shows as Measuring until then. While the charger and the battery both supply power, the flow gathers them into one strand before dividing it.
+- With More Precise, the live power flow shows USB-C output separately from the Mac’s own power use. Show Details lists each port and its device name when available. A newly connected device can show Measuring for up to 90 seconds while macOS reports its first reading. Power warnings and last-hour averages include USB output.
 
 ### Changed
 
@@ -19,6 +19,10 @@ PowerLens uses `0.x` versioning until the first stable `1.0` release.
 
 - With a charge limit set, PowerLens no longer shows "Not enough power coming in" while Optimized Battery Charging runs the Mac from the battery with the charger connected. It now says that charging is delayed and that macOS will charge to the limit again.
 - Using Significant Energy in the popover now ranks apps by CPU load correctly and leaves out PowerLens itself. CPU time was read in the wrong unit, so apps were ordered almost entirely by how often they woke the processor.
+
+### Contributors
+
+- @kdhhuns2000 contributed the USB-C power flow and per-port details (#83).
 
 ## [0.9.7] - 2026-11-26
 

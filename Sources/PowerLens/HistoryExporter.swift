@@ -75,9 +75,7 @@ enum HistoryExporter {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        return try encoder.encode(
-            snapshots.map { $0.withChargingPolicyStatus(nil) }
-        )
+        return try encoder.encode(snapshots.map(\.historySnapshot))
     }
 
     static func data(for snapshots: [TelemetrySnapshot], format: HistoryExportFormat) throws -> Data {

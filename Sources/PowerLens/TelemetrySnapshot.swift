@@ -177,13 +177,13 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
     /// exports and snapshots loaded from the history database remain valid.
     /// PowerLens strips it before persistence because the first version of this
     /// feature is presentation-only.
-    let chargingPolicyStatus: ObservedChargingPolicyStatus?
+    private(set) var chargingPolicyStatus: ObservedChargingPolicyStatus?
     /// Ports supplying power to connected devices. Nil when the reading is
     /// unavailable, empty when no port supplies power. Not saved in history.
-    let portPowerOutputs: [PortPowerOutput]?
+    private(set) var portPowerOutputs: [PortPowerOutput]?
     /// USB devices plugged in moments ago whose power macOS has not reported
     /// yet. Not saved in history.
-    let pendingPortOutputs: [PendingPortOutput]?
+    private(set) var pendingPortOutputs: [PendingPortOutput]?
 
     var batteryPowerIsDerived: Bool {
         batteryPowerSource?.isDerived == true
@@ -268,43 +268,18 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
     func withChargingPolicyStatus(
         _ chargingPolicyStatus: ObservedChargingPolicyStatus?
     ) -> TelemetrySnapshot {
-        TelemetrySnapshot(
-            id: id,
-            timestamp: timestamp,
-            batteryLevel: batteryLevel,
-            powerSource: powerSource,
-            isCharging: isCharging,
-            isCharged: isCharged,
-            externalConnected: externalConnected,
-            timeToEmptyMinutes: timeToEmptyMinutes,
-            timeToFullMinutes: timeToFullMinutes,
-            designCapacityMah: designCapacityMah,
-            fullChargeCapacityMah: fullChargeCapacityMah,
-            nominalCapacityMah: nominalCapacityMah,
-            cycleCount: cycleCount,
-            designCycleCount: designCycleCount,
-            batteryHealthText: batteryHealthText,
-            batteryHealthCondition: batteryHealthCondition,
-            batteryTemperatureC: batteryTemperatureC,
-            batteryVoltageV: batteryVoltageV,
-            batteryCurrentA: batteryCurrentA,
-            batteryPowerW: batteryPowerW,
-            batteryPowerSource: batteryPowerSource,
-            adapterDescription: adapterDescription,
-            adapterMaxPowerW: adapterMaxPowerW,
-            adapterInputPowerW: adapterInputPowerW,
-            adapterVoltageV: adapterVoltageV,
-            adapterCurrentA: adapterCurrentA,
-            systemLoadW: systemLoadW,
-            powerMeasurementSetSource: powerMeasurementSetSource,
-            lowPowerModeEnabled: lowPowerModeEnabled,
-            thermalState: thermalState,
-            serialNumber: serialNumber,
-            frontmostAppBundleID: frontmostAppBundleID,
-            frontmostAppName: frontmostAppName,
-            chargingPolicyStatus: chargingPolicyStatus,
-            portPowerOutputs: portPowerOutputs,
-            pendingPortOutputs: pendingPortOutputs
-        )
+        var copy = self
+        copy.chargingPolicyStatus = chargingPolicyStatus
+        return copy
+    }
+
+    /// Both storage and export use the original measurements and provenance.
+    /// Changing a live charging policy alone must preserve connected devices.
+    var historySnapshot: Self {
+        var copy = self
+        copy.chargingPolicyStatus = nil
+        copy.portPowerOutputs = nil
+        copy.pendingPortOutputs = nil
+        return copy
     }
 }

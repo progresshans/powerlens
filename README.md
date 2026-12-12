@@ -33,7 +33,7 @@ Click the menu bar item for a quick check:
 - **Battery, maximum capacity, and temperature** at a glance.
 - **Apps using significant energy**, up to three, sampled only while the popover or Dashboard is open.
 - **Energy mode** (Automatic, Low Power, or High Power), with a shortcut to Battery settings.
-- **Details** on demand: capacities, cycles, voltage and current, and charger output.
+- **Show Details** lists battery capacities, cycles, voltage and current, charger output, and any reported USB-C output by port.
 
 The menu bar item itself comes in five styles: Detailed, Simple, Battery Icon, Percent Inside (the macOS 27 battery, with the level and charging state inside the icon), and Icon Only. In Low Power Mode the battery and the Detailed style's symbol turn yellow, as the battery does in macOS, and a red badge appears when not enough power is coming in.
 
@@ -83,7 +83,11 @@ every part of the interface has something to display.</sub>
 
 ## How PowerLens Reads Power
 
-Power sensors on a Mac update at slightly different moments, so raw readings rarely add up. PowerLens calculates the displayed values from the system power reading, so charger, battery, and Mac power always balance and stay within the charger's rating. Hover over a value to see the original sensor readings and how it was calculated. History and diagnostics keep the original measurements.
+Power sensors on a Mac update at slightly different moments, so raw readings rarely add up. PowerLens uses the system power reading to balance the displayed flow and keeps the displayed charger input within its rating. Hover over a value to see the original sensor readings and how it was calculated.
+
+With **More Precise** active, the live flow separates power supplied to USB-C devices from the Mac's own use when the readings allow it. **USB Ports** combines the outputs into one strand. **Show Details** lists individual ports and available device names. A newly connected device can show **Measuring** for up to 90 seconds while macOS averages its first reading. A port without a USB data connection can still report power.
+
+Power delivery warnings and the last-hour chart use the total system load, including USB output. History retains the underlying system readings. Per-port data stays in the live display.
 
 A reading PowerLens cannot get is shown as unknown, never as a healthy default. Battery power calculated from current and voltage is marked with `≈`.
 
