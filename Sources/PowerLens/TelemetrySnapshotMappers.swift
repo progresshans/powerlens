@@ -91,8 +91,8 @@ struct LivePrecisionTelemetrySnapshotMapper {
     let adapterDetails: [String: Any]
     let smcPower: SMCPowerSnapshot?
     let environment: TelemetryReadEnvironment
-    var usbDeviceNamesByPort: [Int: String] = [:]
-    var pendingPortOutputs: [PendingPortOutput] = []
+    var usbConnections: [Int: USBPortConnection]?
+    var portArrivals = PortArrivalTracker()
 
     func snapshot() throws -> TelemetrySnapshot {
         guard !powerSourceInfo.isEmpty, !batteryRegistry.isEmpty else {
@@ -114,6 +114,10 @@ struct LivePrecisionTelemetrySnapshotMapper {
             telemetry: telemetry,
             voltageV: batteryVoltageV,
             currentA: batteryCurrentA
+        )
+        let ports = portArrivals.resolve(
+            connections: usbConnections,
+            report: PortPowerReport(batteryRegistry[batteryKey(.powerOutDetails)])
         )
         let frontmostApp = environment.frontmostApplication
 
@@ -204,36 +208,9 @@ struct LivePrecisionTelemetrySnapshotMapper {
             ),
             frontmostAppBundleID: frontmostApp?.bundleIdentifier,
             frontmostAppName: frontmostApp?.localizedName,
-            portPowerOutputs: Self.portPowerOutputs(
-                batteryRegistry[batteryKey(.powerOutDetails)],
-                deviceNames: usbDeviceNamesByPort
-            ),
-            pendingPortOutputs: pendingPortOutputs
+            portPowerOutputs: ports.outputs,
+            pendingPortOutputs: ports.pending
         )
-    }
-
-    /// Reads ports that supply power. A missing key means no port does; an
-    /// entry without a positive, finite `Watts` value is left out.
-    static func portPowerOutputs(_ value: Any?, deviceNames: [Int: String] = [:]) -> [PortPowerOutput] {
-        guard let entries = value as? [[String: Any]] else {
-            return []
-        }
-        return entries.compactMap { entry in
-            typealias Key = TelemetrySystemContract.PowerOutDetailsKey
-            guard let milliwatts = TelemetryValueParser.doubleValue(entry[Key.watts.rawValue]),
-                  milliwatts.isFinite, milliwatts > 0 else {
-                return nil
-            }
-            let portIndex = TelemetryValueParser.intValue(entry[Key.portIndex.rawValue])
-            return PortPowerOutput(
-                portIndex: portIndex,
-                watts: milliwatts / 1000,
-                voltageV: positiveElectricalValue(entry[Key.voltage.rawValue], dividedBy: 1000),
-                currentA: positiveElectricalValue(entry[Key.current.rawValue], dividedBy: 1000),
-                allocatedW: positiveElectricalValue(entry[Key.allocatedPower.rawValue], dividedBy: 1000),
-                deviceName: portIndex.flatMap { deviceNames[$0] }
-            )
-        }
     }
 
     private func resolvePowerMeasurements(

@@ -18,10 +18,9 @@ protocol TelemetryPlatformAccessing {
     func readPowerSourceDescription() -> [String: Any]
     func readAdapterDetails() -> [String: Any]
     func readBatteryRegistry() -> [String: Any]
-    /// Names of the USB devices plugged into each USB-C port, keyed by the
-    /// port number that `PowerOutDetails` reports as `PortIndex`. Nil when the
-    /// registry cannot be read.
-    func readUSBDeviceNamesByPort() -> [Int: String]?
+    /// Direct USB connections keyed by PowerOutDetails' PortIndex.
+    /// Nil means the registry scan failed, not that every port disconnected.
+    func readUSBConnectionsByPort() -> [Int: USBPortConnection]?
     func readEnvironment() -> TelemetryReadEnvironment
 }
 
@@ -93,33 +92,37 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
     /// behind a hub are left out; the hub names the port. A device that only
     /// draws power, or that reaches the Mac through a Thunderbolt tunnel, has
     /// no such controller and leaves its port unnamed.
-    func readUSBDeviceNamesByPort() -> [Int: String]? {
+    func readUSBConnectionsByPort() -> [Int: USBPortConnection]? {
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &iterator)
             == KERN_SUCCESS else {
             return nil
         }
+        guard iterator != 0 else { return [:] }
         defer { IOObjectRelease(iterator) }
 
-        var names: [Int: [String]] = [:]
+        var connections: [Int: USBPortConnection] = [:]
         while case let device = IOIteratorNext(iterator), device != 0 {
             defer { IOObjectRelease(device) }
             guard let port = Self.usbPortNumber(above: device),
                   let name = Self.usbDeviceName(device) else {
                 continue
             }
-            names[port, default: []].append(name)
+            var entryID: UInt64 = 0
+            guard IORegistryEntryGetRegistryEntryID(device, &entryID) == KERN_SUCCESS else {
+                return nil
+            }
+            connections[port, default: USBPortConnection()].devices[entryID] = name
         }
-        return names.mapValues(USBPortDeviceNames.label)
+        return IOIteratorIsValid(iterator) != 0 ? connections : nil
     }
 
     private static func usbDeviceName(_ device: io_registry_entry_t) -> String? {
         for key in ["USB Product Name", "kUSBProductString"] {
-            if let name = IORegistryEntryCreateCFProperty(device, key as CFString, kCFAllocatorDefault, 0)?
-                .takeRetainedValue() as? String,
-               !name.trimmingCharacters(in: .whitespaces).isEmpty {
-                return name
-            }
+            guard let raw = IORegistryEntryCreateCFProperty(device, key as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? String else { continue }
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { return name }
         }
         return nil
     }
@@ -161,6 +164,19 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
                 localizedName: frontmostApp?.localizedName
             )
         )
+    }
+}
+
+/// Registry entries live only for the current attachment. A hub can add a
+/// second speed interface later, while two phones can have the same name.
+/// Keep these transient IDs out of telemetry snapshots and history.
+struct USBPortConnection: Sendable {
+    var devices: [UInt64: String] = [:]
+
+    var label: String { USBPortDeviceNames.label(Array(devices.values)) }
+
+    func sharesDevice(with previous: Self) -> Bool {
+        devices.keys.contains { previous.devices[$0] != nil }
     }
 }
 

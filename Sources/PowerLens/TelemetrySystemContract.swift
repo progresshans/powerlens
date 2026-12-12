@@ -68,6 +68,7 @@ enum TelemetrySystemContract {
     /// for up to a minute after its device is unplugged.
     enum PowerOutDetailsKey: String, CaseIterable, Sendable {
         case portIndex = "PortIndex"
+        case accumulatorCount = "AccumulatorCount"
         case watts = "Watts"
         case voltage = "AdapterVoltage"
         case current = "Current"

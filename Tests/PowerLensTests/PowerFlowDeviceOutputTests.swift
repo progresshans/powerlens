@@ -174,7 +174,7 @@ struct PowerFlowDeviceOutputTests {
         #expect(layout.sourceCenters == [75])
     }
 
-    @Test
+    @Test @MainActor
     func everyPortIsOneUSBPortsStrandAndEachIsListedInTheDetails() {
         let hub = PortPowerOutput(portIndex: 3, watts: 1.271, voltageV: 5.216, currentA: 0.243, allocatedW: nil, deviceName: "USB 2.0 Hub")
         let iPhone = PortPowerOutput(portIndex: 2, watts: 11.728, voltageV: 5.2, currentA: 2.256, allocatedW: 12, deviceName: "iPhone")
@@ -227,14 +227,15 @@ struct PowerFlowDeviceOutputTests {
 
     @Test
     func theMapperNamesPortsFromTheUSBDevicesOnThem() {
-        let outputs = LivePrecisionTelemetrySnapshotMapper.portPowerOutputs(
-            [
-                ["PortIndex": 2, "Watts": 11_728],
-                ["PortIndex": 3, "Watts": 1_271],
-                ["PortIndex": 1, "Watts": 500],
-            ] as [[String: Any]],
-            deviceNames: [2: "iPhone", 3: "USB 2.0 Hub"]
-        )
+        let report = PortPowerReport([
+            ["PortIndex": 2, "Watts": 11_728],
+            ["PortIndex": 3, "Watts": 1_271],
+            ["PortIndex": 1, "Watts": 500],
+        ])
+        let outputs = PortArrivalTracker().resolve(
+            connections: [2: .init(devices: [10: "iPhone"]), 3: .init(devices: [20: "USB 2.0 Hub"])],
+            report: report
+        ).outputs
 
         #expect(outputs.map(\.deviceName) == ["iPhone", "USB 2.0 Hub", nil])
     }
@@ -323,8 +324,8 @@ struct PowerFlowDeviceOutputTests {
 
     @Test
     func noPowerOutDetailsMeansNoPortSuppliesPower() {
-        #expect(LivePrecisionTelemetrySnapshotMapper.portPowerOutputs(nil) == [])
-        #expect(LivePrecisionTelemetrySnapshotMapper.portPowerOutputs("unexpected") == [])
+        #expect(PortPowerReport(nil).samples.isEmpty)
+        #expect(PortPowerReport("unexpected").samples.isEmpty)
     }
 }
 

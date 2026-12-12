@@ -32,23 +32,19 @@ struct LivePrecisionTelemetryReader: TelemetrySnapshotReader {
     }
 
     func readSnapshot() throws -> TelemetrySnapshot {
+        let powerSource = platform.readPowerSourceDescription()
         let batteryRegistry = platform.readBatteryRegistry()
-        // Read on every refresh: a device plugged in is shown as being
-        // measured before macOS reports its port's power.
-        let deviceNames = platform.readUSBDeviceNamesByPort()
-        let reportingPorts = Set(
-            LivePrecisionTelemetrySnapshotMapper.portPowerOutputs(
-                batteryRegistry[TelemetrySystemContract.AppleSmartBatteryKey.powerOutDetails.rawValue]
-            ).compactMap(\.portIndex)
-        )
+        guard !powerSource.isEmpty, !batteryRegistry.isEmpty else {
+            throw TelemetryReadError.unavailable
+        }
         return try LivePrecisionTelemetrySnapshotMapper(
-            powerSourceInfo: platform.readPowerSourceDescription(),
+            powerSourceInfo: powerSource,
             batteryRegistry: batteryRegistry,
             adapterDetails: platform.readAdapterDetails(),
             smcPower: try? smcPowerReader.readSnapshot(),
             environment: platform.readEnvironment(),
-            usbDeviceNamesByPort: deviceNames ?? [:],
-            pendingPortOutputs: portArrivals.pendingPorts(deviceNames: deviceNames, reportingPorts: reportingPorts)
+            usbConnections: platform.readUSBConnectionsByPort(),
+            portArrivals: portArrivals
         ).snapshot()
     }
 }

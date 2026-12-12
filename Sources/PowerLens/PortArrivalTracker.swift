@@ -6,20 +6,11 @@ struct PendingPortOutput: Codable, Equatable, Sendable {
     let deviceName: String
 }
 
-/// Remembers when a USB device appeared on each port, so the flow can show it
-/// as being measured until macOS reports the port's power.
-///
-/// macOS publishes a port's first reading after it has averaged about a
-/// minute of samples. A device still without a reading after `window` is
-/// assumed to draw nothing from the Mac, such as a dock with its own power,
-/// and stops being shown. A device that has reported power once is not shown
-/// as pending again while it stays plugged in, and devices already plugged in
-/// at the first read are not new arrivals. A port's label may change while a
-/// hub's parts register, so a port counts as the same arrival until its USB
-/// device is gone.
+/// USB enumeration updates before the roughly minute-long power average.
+/// A new connection must not inherit the previous connection's measurement.
 final class PortArrivalTracker: @unchecked Sendable {
     private struct Arrival {
-        var deviceName: String
+        var connection: USBPortConnection
         let firstSeen: TimeInterval
         var hasReported: Bool
     }
@@ -30,6 +21,8 @@ final class PortArrivalTracker: @unchecked Sendable {
     private let window: TimeInterval
     private let uptime: @Sendable () -> TimeInterval
     private var arrivals: [Int: Arrival] = [:]
+    private var lastSamples: [Int: PortPowerReport.Sample] = [:]
+    private var stalePorts: Set<Int> = []
     private var hasRead = false
 
     init(
@@ -40,33 +33,55 @@ final class PortArrivalTracker: @unchecked Sendable {
         self.uptime = uptime
     }
 
-    /// Updates what is plugged in and returns the ports still being measured,
-    /// in port order. Nil device names mean the read failed: what was known
-    /// is kept.
-    func pendingPorts(deviceNames: [Int: String]?, reportingPorts: Set<Int>) -> [PendingPortOutput] {
+    func resolve(
+        connections: [Int: USBPortConnection]?,
+        report: PortPowerReport
+    ) -> (outputs: [PortPowerOutput], pending: [PendingPortOutput]) {
         lock.lock()
         defer { lock.unlock() }
 
         let now = uptime()
-        if let deviceNames {
-            // A port whose device was unplugged starts over.
-            arrivals = arrivals.filter { deviceNames[$0.key] != nil }
-            for (port, name) in deviceNames {
-                if arrivals[port] == nil {
-                    arrivals[port] = Arrival(deviceName: name, firstSeen: now, hasReported: !hasRead)
-                } else {
-                    arrivals[port]?.deviceName = name
-                }
-            }
-            hasRead = true
-        }
-        for port in reportingPorts {
-            arrivals[port]?.hasReported = true
+        if let connections {
+            updateConnections(connections, now: now)
         }
 
-        return arrivals
+        if report.isComplete {
+            let present = Set(report.samples.compactMap(\.portIndex))
+            lastSamples = lastSamples.filter { present.contains($0.key) }
+            stalePorts.formIntersection(present)
+        }
+        let outputs = report.samples.compactMap { sample -> PortPowerOutput? in
+            guard let port = sample.portIndex else { return sample.output(named: nil) }
+            if stalePorts.contains(port), let previous = lastSamples[port], sample.isSameMeasurement(as: previous) {
+                return nil
+            }
+            stalePorts.remove(port)
+            lastSamples[port] = sample
+            arrivals[port]?.hasReported = true
+            return sample.output(named: connections?[port]?.label)
+        }
+
+        let pending = arrivals
             .filter { !$0.value.hasReported && now - $0.value.firstSeen < window }
             .sorted { $0.key < $1.key }
-            .map { PendingPortOutput(portIndex: $0.key, deviceName: $0.value.deviceName) }
+            .map { PendingPortOutput(portIndex: $0.key, deviceName: $0.value.connection.label) }
+        return (outputs, pending)
+    }
+
+    private func updateConnections(_ connections: [Int: USBPortConnection], now: TimeInterval) {
+        for (port, arrival) in arrivals where connections[port]?.sharesDevice(with: arrival.connection) != true {
+            arrivals[port] = nil
+            if lastSamples[port] != nil { stalePorts.insert(port) }
+        }
+        for (port, connection) in connections {
+            if arrivals[port] != nil {
+                arrivals[port]?.connection = connection
+            } else {
+                // Power-only devices can leave a record without a USB name.
+                if hasRead, lastSamples[port] != nil { stalePorts.insert(port) }
+                arrivals[port] = Arrival(connection: connection, firstSeen: now, hasReported: !hasRead)
+            }
+        }
+        hasRead = true
     }
 }
