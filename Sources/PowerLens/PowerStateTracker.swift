@@ -11,6 +11,9 @@ struct ConfirmedPowerDeliveryShortfall: Equatable, Sendable {
     let deficitW: Double
     let adapterInputPowerW: Double
     let systemLoadW: Double
+    /// Retain just the aggregate from this observation. A later port reading
+    /// cannot explain the warning held during recovery.
+    let usbOutput: USBOutput?
 
     init?(snapshot: TelemetrySnapshot) {
         guard snapshot.hasCorroboratedPowerDeliveryShortfall,
@@ -23,6 +26,33 @@ struct ConfirmedPowerDeliveryShortfall: Equatable, Sendable {
         self.deficitW = deficitW
         self.adapterInputPowerW = adapterInputPowerW
         self.systemLoadW = systemLoadW
+
+        usbOutput = USBOutput(snapshot: snapshot, deficitW: deficitW)
+    }
+
+    /// Minute-averaged USB output can inform advice, never establish a cause
+    /// or change the shortfall threshold, confirmation or recovery timing.
+    struct USBOutput: Equatable, Sendable {
+        let watts: Double
+        let suggestsSeparatePower: Bool
+
+        init?(snapshot: TelemetrySnapshot, deficitW: Double) {
+            guard let ports = snapshot.portPowerOutputs, !ports.isEmpty,
+                  snapshot.pendingPortOutputs?.isEmpty != false else { return nil }
+            let flow = PowerFlowReadings(snapshot: snapshot)
+            guard flow.state == .underpowered, flow.systemPowerSource == .measured,
+                  let split = flow.deviceSplit, let input = flow.inputPower else { return nil }
+
+            watts = split.devices.watts
+            // The measured gap and the displayed flow have to agree. A tiny
+            // difference lost to rounding is not enough to suggest a change.
+            let observedOutputW = ports.reduce(0) { $0 + $1.watts }
+            let displayedDeficitW = (deficitW * 10).rounded(.toNearestOrEven) / 10
+            suggestsSeparatePower = flow.hasTwoSupplies && flow.inputAdjustment == nil
+                && !snapshot.isRunningFromBatteryWithIdleAdapter
+                && observedOutputW > deficitW && watts > displayedDeficitW
+                && split.mac.watts < input.watts
+        }
     }
 }
 
