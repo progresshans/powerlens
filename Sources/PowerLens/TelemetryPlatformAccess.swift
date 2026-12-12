@@ -43,6 +43,8 @@ enum PowerSourceDescriptionSelector {
 }
 
 struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
+    private let usbConnections = USBConnectionCache()
+
     func readPowerSourceDescription() -> [String: Any] {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
@@ -86,35 +88,22 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
         return dictionary
     }
 
-    /// Walks from each USB device up to the `usb-drd` controller it hangs
-    /// from. That controller and the port's power node carry the same
-    /// `port-number`, which is the `PortIndex` in `PowerOutDetails`. Devices
-    /// behind a hub are left out; the hub names the port. A device that only
-    /// draws power, or that reaches the Mac through a Thunderbolt tunnel, has
-    /// no such controller and leaves its port unnamed.
     func readUSBConnectionsByPort() -> [Int: USBPortConnection]? {
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &iterator)
-            == KERN_SUCCESS else {
-            return nil
-        }
-        guard iterator != 0 else { return [:] }
-        defer { IOObjectRelease(iterator) }
+        usbConnections.read { visit in
+            var iterator: io_iterator_t = 0
+            guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &iterator)
+                == KERN_SUCCESS else { return false }
+            guard iterator != 0 else { return true }
+            defer { IOObjectRelease(iterator) }
 
-        var connections: [Int: USBPortConnection] = [:]
-        while case let device = IOIteratorNext(iterator), device != 0 {
-            defer { IOObjectRelease(device) }
-            guard let port = Self.usbPortNumber(above: device),
-                  let name = Self.usbDeviceName(device) else {
-                continue
+            while case let device = IOIteratorNext(iterator), device != 0 {
+                defer { IOObjectRelease(device) }
+                var entryID: UInt64 = 0
+                guard IORegistryEntryGetRegistryEntryID(device, &entryID) == KERN_SUCCESS else { return false }
+                visit(entryID) { Self.usbDevice(device) }
             }
-            var entryID: UInt64 = 0
-            guard IORegistryEntryGetRegistryEntryID(device, &entryID) == KERN_SUCCESS else {
-                return nil
-            }
-            connections[port, default: USBPortConnection()].devices[entryID] = name
+            return IOIteratorIsValid(iterator) != 0
         }
-        return IOIteratorIsValid(iterator) != 0 ? connections : nil
     }
 
     private static func usbDeviceName(_ device: io_registry_entry_t) -> String? {
@@ -127,9 +116,10 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
         return nil
     }
 
-    /// The port number of the controller above `device`, or nil when another
-    /// USB device sits between them.
-    private static func usbPortNumber(above device: io_registry_entry_t) -> Int? {
+    /// The usb-drd controller's port-number matches PowerOutDetails.PortIndex.
+    /// Only the hub names a port. A power-only or tunneled connection may
+    /// have no matching controller, so leave its output unnamed.
+    private static func usbDevice(_ device: io_registry_entry_t) -> USBConnectionCache.Device? {
         var entry = device
         IOObjectRetain(entry)
         defer { IOObjectRelease(entry) }
@@ -141,14 +131,16 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
             IOObjectRelease(entry)
             entry = parent
             if IOObjectConformsTo(entry, "IOUSBHostDevice") != 0 {
-                return nil
+                return .behindHub
             }
             let type = IORegistryEntryCreateCFProperty(entry, "device_type" as CFString, kCFAllocatorDefault, 0)?
                 .takeRetainedValue() as? Data
             if type.map(USBPortDeviceNames.isUSBDRD) == true {
                 let number = IORegistryEntryCreateCFProperty(entry, "port-number" as CFString, kCFAllocatorDefault, 0)?
                     .takeRetainedValue() as? Data
-                return number.flatMap(USBPortDeviceNames.portNumber)
+                guard let port = number.flatMap(USBPortDeviceNames.portNumber),
+                      let name = usbDeviceName(device) else { return nil }
+                return .direct(port: port, name: name)
             }
         }
         return nil
