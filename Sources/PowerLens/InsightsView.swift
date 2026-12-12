@@ -230,16 +230,23 @@ private struct InsightsStatCard: View {
 private struct InsightsChartCard<Content: View>: View {
     let title: String
     let subtitle: String
+    var splitSelection: Binding<Bool>?
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.headline)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.headline)
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                if let splitSelection {
+                    Spacer()
+                    PowerSplitPicker(showsSplit: splitSelection)
+                }
             }
 
             content()
@@ -312,6 +319,8 @@ private struct BatteryLevelChartCard: View {
 
 private struct PowerFlowChartCard: View {
     private let points: [AggregatedTelemetryPoint]
+    private let series: PowerSplitSeries
+    @State private var showsSplit = false
     @State private var selectedDate: Date?
 
     private let timeLabel = L10n.text("ui.history.axis.time")
@@ -321,6 +330,7 @@ private struct PowerFlowChartCard: View {
 
     init(points: [AggregatedTelemetryPoint]) {
         self.points = points
+        self.series = PowerSplitSeries(buckets: points)
     }
 
     private var selectedPoint: AggregatedTelemetryPoint? {
@@ -329,59 +339,69 @@ private struct PowerFlowChartCard: View {
     }
 
     var body: some View {
+        let showBreakdown = showsSplit && !series.points.isEmpty
         InsightsChartCard(
             title: L10n.text("insights.chart.power.title"),
-            subtitle: L10n.text("insights.chart.power.subtitle")
+            subtitle: L10n.text(showBreakdown ? "history.power.averages" : "insights.chart.power.subtitle"),
+            splitSelection: series.points.isEmpty ? nil : $showsSplit
         ) {
-            Chart {
-                ForEach(points) { point in
-                    if let input = point.avgAdapterInputPowerW {
-                        LineMark(
-                            x: .value(timeLabel, point.bucketStart),
-                            y: .value(loadName, input),
-                            series: .value("Series", inputName)
-                        )
-                        .foregroundStyle(by: .value("Series", inputName))
-                        .interpolationMethod(.monotone)
-                    }
+            if showBreakdown {
+                PowerSplitChart(series: series)
+            } else {
+                totalChart
+            }
+        }
+    }
 
-                    if let load = point.avgSystemLoadW {
-                        LineMark(
-                            x: .value(timeLabel, point.bucketStart),
-                            y: .value(loadName, load),
-                            series: .value("Series", loadName)
-                        )
-                        .foregroundStyle(by: .value("Series", loadName))
-                        .interpolationMethod(.monotone)
-                    }
-
-                    if let battery = point.avgBatteryPowerW {
-                        LineMark(
-                            x: .value(timeLabel, point.bucketStart),
-                            y: .value(loadName, battery),
-                            series: .value("Series", batteryName)
-                        )
-                        .foregroundStyle(by: .value("Series", batteryName))
-                        .interpolationMethod(.monotone)
-                    }
+    private var totalChart: some View {
+        Chart {
+            ForEach(points) { point in
+                if let input = point.avgAdapterInputPowerW {
+                    LineMark(
+                        x: .value(timeLabel, point.bucketStart),
+                        y: .value(loadName, input),
+                        series: .value("Series", inputName)
+                    )
+                    .foregroundStyle(by: .value("Series", inputName))
+                    .interpolationMethod(.monotone)
                 }
 
-                if let selectedPoint {
-                    InsightsCharts.selectionRule(
-                        timeLabel: timeLabel,
-                        date: selectedPoint.bucketStart,
-                        rows: powerCalloutRows(selectedPoint)
+                if let load = point.avgSystemLoadW {
+                    LineMark(
+                        x: .value(timeLabel, point.bucketStart),
+                        y: .value(loadName, load),
+                        series: .value("Series", loadName)
                     )
+                    .foregroundStyle(by: .value("Series", loadName))
+                    .interpolationMethod(.monotone)
+                }
+
+                if let battery = point.avgBatteryPowerW {
+                    LineMark(
+                        x: .value(timeLabel, point.bucketStart),
+                        y: .value(loadName, battery),
+                        series: .value("Series", batteryName)
+                    )
+                    .foregroundStyle(by: .value("Series", batteryName))
+                    .interpolationMethod(.monotone)
                 }
             }
-            .chartForegroundStyleScale([
-                inputName: LensPalette.charger,
-                loadName: LensPalette.mac,
-                batteryName: LensPalette.battery,
-            ])
-            .modifier(ChartXSelectionModifier(selection: $selectedDate))
-            .accessibilityLabel(L10n.text("insights.chart.power.title"))
+
+            if let selectedPoint {
+                InsightsCharts.selectionRule(
+                    timeLabel: timeLabel,
+                    date: selectedPoint.bucketStart,
+                    rows: powerCalloutRows(selectedPoint)
+                )
+            }
         }
+        .chartForegroundStyleScale([
+            inputName: LensPalette.charger,
+            loadName: LensPalette.mac,
+            batteryName: LensPalette.battery,
+        ])
+        .modifier(ChartXSelectionModifier(selection: $selectedDate))
+        .accessibilityLabel(L10n.text("insights.chart.power.title"))
     }
 
     private func powerCalloutRows(_ point: AggregatedTelemetryPoint) -> [(String, String)] {

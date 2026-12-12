@@ -312,6 +312,12 @@
 
 "insights.chart.battery.title" = "배터리 잔량";
 "insights.chart.battery.subtitle" = "선택한 기간의 충전 추이";
+"history.power.view" = "전력 차트 보기";
+"history.power.overview" = "전체";
+"history.power.split" = "Mac · USB";
+"history.power.measuredOnly" = "측정된 구간만 표시";
+"history.power.averages" = "두 값이 함께 측정된 시점의 Mac 사용 전력과 USB 출력 평균";
+"tile.mac.splitAverage" = "1시간 중 USB 출력 시 평균 %@";
 "insights.chart.power.title" = "전력 흐름";
 "insights.chart.power.subtitle" = "입력 전력 대 시스템 부하";
 "insights.chart.health.title" = "배터리 건강";

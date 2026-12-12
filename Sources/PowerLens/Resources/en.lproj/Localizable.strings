@@ -312,6 +312,12 @@
 
 "insights.chart.battery.title" = "Battery Level";
 "insights.chart.battery.subtitle" = "Charge over the selected range";
+"history.power.view" = "Power chart view";
+"history.power.overview" = "Overview";
+"history.power.split" = "Mac · USB";
+"history.power.measuredOnly" = "Measured intervals only";
+"history.power.averages" = "Average Mac use and USB output for paired readings";
+"tile.mac.splitAverage" = "1h avg with USB output %@";
 "insights.chart.power.title" = "Power Flow";
 "insights.chart.power.subtitle" = "Power in vs system load";
 "insights.chart.health.title" = "Battery Health";
