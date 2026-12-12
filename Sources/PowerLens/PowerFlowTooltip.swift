@@ -20,6 +20,7 @@ enum PowerFlowTooltip {
             anchorDescription(readings),
             calculation(readings),
         ]
+        lines += deviceLines(snapshot: snapshot, readings: readings, formatter: formatter)
 
         if let inputNote = inputNote(snapshot: snapshot, readings: readings) {
             lines.append(inputNote)
@@ -66,6 +67,48 @@ enum PowerFlowTooltip {
         let headline = statusHeadline ?? "PowerLens"
         guard let body else { return headline }
         return "\(headline)\n\n\(body)"
+    }
+
+    /// How the system reading is shared with connected devices, then each
+    /// port's reading.
+    private static func deviceLines(
+        snapshot: TelemetrySnapshot,
+        readings: PowerFlowReadings,
+        formatter: NumberFormatter
+    ) -> [String] {
+        let measuring = (snapshot.pendingPortOutputs ?? []).map {
+            L10n.tr("ui.flow.tooltip.portMeasuring", L10n.tr("ui.flow.tooltip.portNamed", String($0.portIndex), $0.deviceName))
+        }
+        guard let outputs = snapshot.portPowerOutputs, !outputs.isEmpty else {
+            return measuring.isEmpty ? [] : measuring + [L10n.text("ui.flow.tooltip.portTiming")]
+        }
+        var lines: [String] = []
+        if let split = readings.deviceSplit, let system = readings.systemPower {
+            lines.append(L10n.tr(
+                "ui.flow.tooltip.devicesSplit",
+                split.mac.formatted,
+                system.formatted,
+                split.devices.formatted
+            ))
+            if readings.hasTwoSupplies {
+                lines.append(L10n.text("ui.flow.tooltip.devicesMerged"))
+            }
+        } else if let totalW = readings.rejectedDeviceTotalW {
+            lines.append(L10n.tr("ui.flow.tooltip.devicesNotSplit", rawPower(totalW, formatter: formatter)))
+        }
+        for output in outputs {
+            let port = output.portIndex.map(String.init) ?? L10n.text("common.none")
+            lines.append(L10n.tr(
+                "ui.flow.tooltip.port",
+                output.deviceName.map { L10n.tr("ui.flow.tooltip.portNamed", port, $0) } ?? port,
+                rawPower(output.watts, formatter: formatter),
+                rawMeasurement(output.voltageV, unit: "V", formatter: formatter),
+                rawMeasurement(output.currentA, unit: "A", formatter: formatter)
+            ))
+        }
+        lines += measuring
+        lines.append(L10n.text("ui.flow.tooltip.portTiming"))
+        return lines
     }
 
     private static func calculation(_ readings: PowerFlowReadings) -> String {

@@ -178,6 +178,11 @@ struct MenuBarRootView: View {
                 DetailGroupCard(title: L10n.text("flow.node.charger"), rows: TelemetryDetailRows.popoverCharger(snapshot))
             }
 
+            let usbPorts = TelemetryDetailRows.popoverUSBPorts(snapshot)
+            if !usbPorts.isEmpty {
+                DetailGroupCard(title: L10n.text("flow.node.devices"), rows: usbPorts)
+            }
+
             if snapshot.batteryPowerIsDerived {
                 Text(L10n.text("ui.detail.approximateFootnote"))
                     .font(.caption)

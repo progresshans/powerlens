@@ -25,7 +25,9 @@ func makeTelemetrySnapshot(
     batteryHealthCondition: String? = nil,
     thermalState: String = "Nominal",
     lowPowerModeEnabled: Bool = false,
-    batteryTemperatureC: Double? = 30.2
+    batteryTemperatureC: Double? = 30.2,
+    portPowerOutputs: [PortPowerOutput]? = nil,
+    pendingPortOutputs: [PendingPortOutput]? = nil
 ) -> TelemetrySnapshot {
     TelemetrySnapshot(
         timestamp: timestamp,
@@ -59,6 +61,8 @@ func makeTelemetrySnapshot(
         thermalState: thermalState,
         serialNumber: "SERIAL",
         frontmostAppName: "PowerLens",
-        chargingPolicyStatus: chargingPolicyStatus
+        chargingPolicyStatus: chargingPolicyStatus,
+        portPowerOutputs: portPowerOutputs,
+        pendingPortOutputs: pendingPortOutputs
     )
 }

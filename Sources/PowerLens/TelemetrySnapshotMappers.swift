@@ -91,6 +91,8 @@ struct LivePrecisionTelemetrySnapshotMapper {
     let adapterDetails: [String: Any]
     let smcPower: SMCPowerSnapshot?
     let environment: TelemetryReadEnvironment
+    var usbConnections: [Int: USBPortConnection]?
+    var portArrivals = PortArrivalTracker()
 
     func snapshot() throws -> TelemetrySnapshot {
         guard !powerSourceInfo.isEmpty, !batteryRegistry.isEmpty else {
@@ -112,6 +114,10 @@ struct LivePrecisionTelemetrySnapshotMapper {
             telemetry: telemetry,
             voltageV: batteryVoltageV,
             currentA: batteryCurrentA
+        )
+        let ports = portArrivals.resolve(
+            connections: usbConnections,
+            report: PortPowerReport(batteryRegistry[batteryKey(.powerOutDetails)])
         )
         let frontmostApp = environment.frontmostApplication
 
@@ -201,7 +207,9 @@ struct LivePrecisionTelemetrySnapshotMapper {
                 batteryRegistry[batteryKey(.serial)]
             ),
             frontmostAppBundleID: frontmostApp?.bundleIdentifier,
-            frontmostAppName: frontmostApp?.localizedName
+            frontmostAppName: frontmostApp?.localizedName,
+            portPowerOutputs: ports.outputs,
+            pendingPortOutputs: ports.pending
         )
     }
 

@@ -623,11 +623,8 @@ final class PowerLensStore: ObservableObject {
         }
         activePersistencePolicy = .disabled
         if shouldWriteHistory {
-            // Charging policy remains a live explanation only. Raw electrical
-            // readings retain their original values and observation time.
-            let historicalSnapshot = snapshot.withChargingPolicyStatus(nil)
             do {
-                try await historyStore.append(historicalSnapshot)
+                try await historyStore.append(snapshot.historySnapshot)
                 lastPersistedAt = snapshot.timestamp
                 recordHistorySuccess()
                 historyRevision += 1

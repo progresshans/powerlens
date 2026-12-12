@@ -97,6 +97,38 @@ struct DiagnosticItem: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Power a USB-C port supplies to a connected device, such as a phone.
+///
+/// macOS averages it over about a minute and may report a port for up to a
+/// minute after its device is unplugged.
+struct PortPowerOutput: Codable, Equatable, Sendable {
+    let portIndex: Int?
+    let watts: Double
+    let voltageV: Double?
+    let currentA: Double?
+    /// The power macOS set aside for the device on this port.
+    let allocatedW: Double?
+    /// The USB device on this port, such as "iPhone". Nil for a device that
+    /// only draws power.
+    let deviceName: String?
+
+    init(
+        portIndex: Int?,
+        watts: Double,
+        voltageV: Double?,
+        currentA: Double?,
+        allocatedW: Double?,
+        deviceName: String? = nil
+    ) {
+        self.portIndex = portIndex
+        self.watts = watts
+        self.voltageV = voltageV
+        self.currentA = currentA
+        self.allocatedW = allocatedW
+        self.deviceName = deviceName
+    }
+}
+
 struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let timestamp: Date
@@ -145,7 +177,13 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
     /// exports and snapshots loaded from the history database remain valid.
     /// PowerLens strips it before persistence because the first version of this
     /// feature is presentation-only.
-    let chargingPolicyStatus: ObservedChargingPolicyStatus?
+    private(set) var chargingPolicyStatus: ObservedChargingPolicyStatus?
+    /// Ports supplying power to connected devices. Nil when the reading is
+    /// unavailable, empty when no port supplies power. Not saved in history.
+    private(set) var portPowerOutputs: [PortPowerOutput]?
+    /// USB devices plugged in moments ago whose power macOS has not reported
+    /// yet. Not saved in history.
+    private(set) var pendingPortOutputs: [PendingPortOutput]?
 
     var batteryPowerIsDerived: Bool {
         batteryPowerSource?.isDerived == true
@@ -185,7 +223,9 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
         serialNumber: String?,
         frontmostAppBundleID: String? = nil,
         frontmostAppName: String?,
-        chargingPolicyStatus: ObservedChargingPolicyStatus? = nil
+        chargingPolicyStatus: ObservedChargingPolicyStatus? = nil,
+        portPowerOutputs: [PortPowerOutput]? = nil,
+        pendingPortOutputs: [PendingPortOutput]? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -221,46 +261,25 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
         self.frontmostAppBundleID = frontmostAppBundleID
         self.frontmostAppName = frontmostAppName
         self.chargingPolicyStatus = chargingPolicyStatus
+        self.portPowerOutputs = portPowerOutputs
+        self.pendingPortOutputs = pendingPortOutputs
     }
 
     func withChargingPolicyStatus(
         _ chargingPolicyStatus: ObservedChargingPolicyStatus?
     ) -> TelemetrySnapshot {
-        TelemetrySnapshot(
-            id: id,
-            timestamp: timestamp,
-            batteryLevel: batteryLevel,
-            powerSource: powerSource,
-            isCharging: isCharging,
-            isCharged: isCharged,
-            externalConnected: externalConnected,
-            timeToEmptyMinutes: timeToEmptyMinutes,
-            timeToFullMinutes: timeToFullMinutes,
-            designCapacityMah: designCapacityMah,
-            fullChargeCapacityMah: fullChargeCapacityMah,
-            nominalCapacityMah: nominalCapacityMah,
-            cycleCount: cycleCount,
-            designCycleCount: designCycleCount,
-            batteryHealthText: batteryHealthText,
-            batteryHealthCondition: batteryHealthCondition,
-            batteryTemperatureC: batteryTemperatureC,
-            batteryVoltageV: batteryVoltageV,
-            batteryCurrentA: batteryCurrentA,
-            batteryPowerW: batteryPowerW,
-            batteryPowerSource: batteryPowerSource,
-            adapterDescription: adapterDescription,
-            adapterMaxPowerW: adapterMaxPowerW,
-            adapterInputPowerW: adapterInputPowerW,
-            adapterVoltageV: adapterVoltageV,
-            adapterCurrentA: adapterCurrentA,
-            systemLoadW: systemLoadW,
-            powerMeasurementSetSource: powerMeasurementSetSource,
-            lowPowerModeEnabled: lowPowerModeEnabled,
-            thermalState: thermalState,
-            serialNumber: serialNumber,
-            frontmostAppBundleID: frontmostAppBundleID,
-            frontmostAppName: frontmostAppName,
-            chargingPolicyStatus: chargingPolicyStatus
-        )
+        var copy = self
+        copy.chargingPolicyStatus = chargingPolicyStatus
+        return copy
+    }
+
+    /// Both storage and export use the original measurements and provenance.
+    /// Changing a live charging policy alone must preserve connected devices.
+    var historySnapshot: Self {
+        var copy = self
+        copy.chargingPolicyStatus = nil
+        copy.portPowerOutputs = nil
+        copy.pendingPortOutputs = nil
+        return copy
     }
 }

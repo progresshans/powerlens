@@ -1,0 +1,87 @@
+import Foundation
+
+/// A USB device on a USB-C port that macOS has not reported power for yet.
+struct PendingPortOutput: Codable, Equatable, Sendable {
+    let portIndex: Int
+    let deviceName: String
+}
+
+/// USB enumeration updates before the roughly minute-long power average.
+/// A new connection must not inherit the previous connection's measurement.
+final class PortArrivalTracker: @unchecked Sendable {
+    private struct Arrival {
+        var connection: USBPortConnection
+        let firstSeen: TimeInterval
+        var hasReported: Bool
+    }
+
+    static let defaultWindow: TimeInterval = 90
+
+    private let lock = NSLock()
+    private let window: TimeInterval
+    private let uptime: @Sendable () -> TimeInterval
+    private var arrivals: [Int: Arrival] = [:]
+    private var lastSamples: [Int: PortPowerReport.Sample] = [:]
+    private var stalePorts: Set<Int> = []
+    private var hasRead = false
+
+    init(
+        window: TimeInterval = PortArrivalTracker.defaultWindow,
+        uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        self.window = window
+        self.uptime = uptime
+    }
+
+    func resolve(
+        connections: [Int: USBPortConnection]?,
+        report: PortPowerReport
+    ) -> (outputs: [PortPowerOutput], pending: [PendingPortOutput]) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let now = uptime()
+        if let connections {
+            updateConnections(connections, now: now)
+        }
+
+        if report.isComplete {
+            let present = Set(report.samples.compactMap(\.portIndex))
+            lastSamples = lastSamples.filter { present.contains($0.key) }
+            stalePorts.formIntersection(present)
+        }
+        let outputs = report.samples.compactMap { sample -> PortPowerOutput? in
+            guard let port = sample.portIndex else { return sample.output(named: nil) }
+            if stalePorts.contains(port), let previous = lastSamples[port], sample.isSameMeasurement(as: previous) {
+                return nil
+            }
+            stalePorts.remove(port)
+            lastSamples[port] = sample
+            arrivals[port]?.hasReported = true
+            return sample.output(named: connections?[port]?.label)
+        }
+
+        let pending = arrivals
+            .filter { !$0.value.hasReported && now - $0.value.firstSeen < window }
+            .sorted { $0.key < $1.key }
+            .map { PendingPortOutput(portIndex: $0.key, deviceName: $0.value.connection.label) }
+        return (outputs, pending)
+    }
+
+    private func updateConnections(_ connections: [Int: USBPortConnection], now: TimeInterval) {
+        for (port, arrival) in arrivals where connections[port]?.sharesDevice(with: arrival.connection) != true {
+            arrivals[port] = nil
+            if lastSamples[port] != nil { stalePorts.insert(port) }
+        }
+        for (port, connection) in connections {
+            if arrivals[port] != nil {
+                arrivals[port]?.connection = connection
+            } else {
+                // Power-only devices can leave a record without a USB name.
+                if hasRead, lastSamples[port] != nil { stalePorts.insert(port) }
+                arrivals[port] = Arrival(connection: connection, firstSeen: now, hasReported: !hasRead)
+            }
+        }
+        hasRead = true
+    }
+}

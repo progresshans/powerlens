@@ -163,7 +163,7 @@ struct InsightRow: View {
     }
 }
 
-/// The last hour of input and Mac power from the in-memory trace.
+/// The last hour of input and total system power, including USB output.
 struct RecentPowerChart: View {
     let samples: [RecentPowerSample]
     var showsInput = true
@@ -196,6 +196,7 @@ struct RecentPowerChart: View {
     }
 
     var body: some View {
+        let totalLabel = L10n.text("dashboard.lastHour.total")
         Chart {
             if showsInput {
                 ForEach(samples) { sample in
@@ -221,8 +222,8 @@ struct RecentPowerChart: View {
                 if let system = sample.systemW {
                     LineMark(
                         x: .value("time", sample.date),
-                        y: .value("mac", system),
-                        series: .value("series", "mac")
+                        y: .value(totalLabel, system),
+                        series: .value("series", "system")
                     )
                     .foregroundStyle(LensPalette.mac)
                     .interpolationMethod(.monotone)

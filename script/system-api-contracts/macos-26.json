@@ -227,6 +227,11 @@
           "presence": "optional"
         },
         {
+          "path": "PowerOutDetails",
+          "allowedTypes": ["array"],
+          "presence": "optional"
+        },
+        {
           "path": "PowerTelemetryData.BatteryPower",
           "allowedTypes": ["number"],
           "presence": "optional"

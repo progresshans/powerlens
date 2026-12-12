@@ -125,6 +125,47 @@ struct LivePresentationIntegrationTests {
     }
 
     @Test
+    func usbPowerChangesTheMacShareButNotTheConfirmedShortfall() throws {
+        var live = LiveTelemetryState()
+        var tracker = PowerStateTracker()
+        let start = Date(timeIntervalSince1970: 1_775_000_000)
+        let message = L10n.tr("diag.powerDeliveryShortfall.message", "19.0W", "24.3W")
+        for offset in [0.0, 10, 15, 16] {
+            // The first calm sample still uses the confirmed diagnostic evidence.
+            let calm = offset == 16
+            let sample = makeTelemetrySnapshot(
+                timestamp: start.addingTimeInterval(offset), batteryCurrentA: calm ? 0 : -5.3 / 12.25,
+                batteryPowerW: calm ? 0 : 5.3, adapterInputPowerW: 19, systemLoadW: calm ? 19 : 24.3,
+                powerMeasurementSetSource: .smc, adapterMaxPowerW: 20,
+                portPowerOutputs: [
+                    .init(portIndex: 2, watts: calm ? 1 : 7.8, voltageV: nil, currentA: nil, allocatedW: nil),
+                ]
+            )
+            let state = tracker.resolve(sample)
+            live.accept(.init(snapshot: sample, activeEngine: .livePrecision), resolvedState: state, attemptedAt: sample.timestamp)
+            let display = try #require(live.presentation)
+            #expect(display.macPower?.watts == (calm ? 18 : 16.5))
+            #expect(display.readings.systemPower?.watts == sample.systemLoadW)
+            #expect(display.graph.destinations.map(\.watts) == (calm ? [18, 1] : [16.5, 7.8]))
+            let notices = DiagnosticsNotificationPlanner().plan(
+                diagnostics: live.diagnostics, lastNotified: [:], now: sample.timestamp
+            ).notifications
+            if offset < 15 {
+                #expect(state.powerDeliveryState == .transientBatteryAssist)
+                #expect(display.status.subtitle == L10n.tr("status.subtitle.assist", "5.3W"))
+                #expect(notices.isEmpty)
+            } else {
+                #expect(state.powerDeliveryState == .sustainedShortfall)
+                #expect(state.confirmedShortfall?.systemLoadW == 24.3)
+                #expect(display.status.subtitle == L10n.tr("status.subtitle.shortfall", "5.3W"))
+                #expect(display.charger.caption == L10n.text("charger.usage.shortfall"))
+                #expect(display.notice?.message == message)
+                #expect(notices.map(\.body) == [message])
+            }
+        }
+    }
+
+    @Test
     func confirmedShortfallHasOneInterpretationAndDoesNotAssignAHardwareCause() {
         let snapshot = makeTelemetrySnapshot(timeToEmptyMinutes: 84, batteryVoltageV: 12.38,
             batteryCurrentA: -0.54, batteryPowerW: 6.7, adapterInputPowerW: 20.9, systemLoadW: 28.6)

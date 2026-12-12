@@ -10,6 +10,12 @@ struct PowerFlowGraph: Equatable, Sendable {
         case charger
         case battery
         case mac
+        /// The USB-C ports supplying connected devices.
+        case devices
+        /// Where the charger's and the battery's strands gather, and where the
+        /// gathered strand divides among the destinations. Not drawn as nodes.
+        case merge
+        case split
     }
 
     struct Node: Equatable, Sendable {
@@ -53,6 +59,7 @@ struct PowerFlowGraph: Equatable, Sendable {
             case .input: .charger
             case .battery, .charge: .battery
             case .system: .mac
+            case .devices: .devices
             }
         }
         func node(_ model: PowerFlowEndpointModel) -> Node {
@@ -76,7 +83,26 @@ struct PowerFlowGraph: Equatable, Sendable {
         self.sources = sources
         self.destinations = destinations
         // Unbalanced readings keep their known values but draw no routes.
-        links = model.showsConnections ? model.routes.compactMap { route in
+        guard model.showsConnections else {
+            links = []
+            return
+        }
+        if model.mergesSources {
+            // Each source runs into the gathered strand with what it supplies,
+            // and each destination leaves it with what it uses. A destination
+            // still being measured has no watts and draws no link.
+            let into = sources.compactMap { node in
+                node.watts.flatMap { $0 > 0 ? Link(from: node.endpoint, to: .merge, watts: $0) : nil }
+            }
+            let out = destinations.compactMap { node in
+                node.watts.flatMap { $0 > 0 ? Link(from: .split, to: node.endpoint, watts: $0) : nil }
+            }
+            // Displayed values are whole tenths, so their sum is kept to one too.
+            let total = (into.reduce(0) { $0 + $1.watts } * 10).rounded() / 10
+            links = into + (total > 0 ? [Link(from: .merge, to: .split, watts: total)] : []) + out
+            return
+        }
+        links = model.routes.compactMap { route in
             // A split shares its source and a merge shares its target, so the
             // smaller end is the power carried by this route.
             guard let sourceWatts = route.source.watts, let targetWatts = route.target.watts else {
@@ -87,7 +113,7 @@ struct PowerFlowGraph: Equatable, Sendable {
                 return nil
             }
             return Link(from: endpoint(route.source.role), to: endpoint(route.target.role), watts: watts)
-        } : []
+        }
     }
 }
 
@@ -201,8 +227,11 @@ struct PowerFlowRibbonLayout: Equatable, Sendable {
         metrics: Metrics,
         labelWidths: [PowerFlowGraph.Endpoint: CGFloat] = [:]
     ) {
+        // Rows sit in equal bands: one in the middle, two at a quarter and
+        // three quarters, three at a sixth, a half, and five sixths.
         func centers(_ count: Int) -> [CGFloat] {
-            count <= 1 ? [size.height / 2] : [size.height * 0.25, size.height * 0.75]
+            let count = max(1, count)
+            return (0..<count).map { size.height * (CGFloat($0) + 0.5) / CGFloat(count) }
         }
         func labelWidth(_ endpoint: PowerFlowGraph.Endpoint) -> CGFloat {
             min(labelWidths[endpoint] ?? metrics.labelWidth, size.width * 0.38)
@@ -218,14 +247,31 @@ struct PowerFlowRibbonLayout: Equatable, Sendable {
         self.sourceCenters = sourceCenters
         self.destinationCenters = destinationCenters
 
+        // The gathered strand runs level through the middle third of the run
+        // between the two label lines.
+        let leftX = sourceEdge + metrics.gap
+        let rightX = size.width - destinationEdge - metrics.gap
+        let mergePoint = CGPoint(x: leftX + (rightX - leftX) / 3, y: size.height / 2)
+        let splitPoint = CGPoint(x: leftX + (rightX - leftX) * 2 / 3, y: size.height / 2)
+
         func start(_ endpoint: PowerFlowGraph.Endpoint) -> CGPoint? {
-            graph.sources.firstIndex { $0.endpoint == endpoint }.map {
-                CGPoint(x: sourceEdge + metrics.gap, y: sourceCenters[$0])
+            switch endpoint {
+            case .merge: return mergePoint
+            case .split: return splitPoint
+            default:
+                return graph.sources.firstIndex { $0.endpoint == endpoint }.map {
+                    CGPoint(x: leftX, y: sourceCenters[$0])
+                }
             }
         }
         func end(_ endpoint: PowerFlowGraph.Endpoint) -> CGPoint? {
-            graph.destinations.firstIndex { $0.endpoint == endpoint }.map {
-                CGPoint(x: size.width - destinationEdge - metrics.gap, y: destinationCenters[$0])
+            switch endpoint {
+            case .merge: return mergePoint
+            case .split: return splitPoint
+            default:
+                return graph.destinations.firstIndex { $0.endpoint == endpoint }.map {
+                    CGPoint(x: rightX, y: destinationCenters[$0])
+                }
             }
         }
 
@@ -236,14 +282,22 @@ struct PowerFlowRibbonLayout: Equatable, Sendable {
             return Ribbon(from: link.from, to: link.to, start: start, end: end, width: metrics.width(for: link.watts), isResting: false)
         })
 
-        if let source = graph.sources.first, let origin = start(source.endpoint) {
+        // A port still being measured rests until its first reading arrives.
+        func isMeasuredPort(_ node: PowerFlowGraph.Node) -> Bool {
+            node.endpoint == .devices && node.watts == nil
+        }
+        // Resting strands leave the split when the sources are gathered.
+        let supply = graph.sources.first { ($0.watts ?? 0) > 0 } ?? graph.sources.first
+        let restingFrom = graph.links.contains { $0.from == .split } ? .split : supply?.endpoint
+        if let source = restingFrom, let origin = start(source) {
             for destination in graph.destinations
-            where graph.state == .unknown && !ribbons.contains(where: { $0.to == destination.endpoint }) {
+            where (graph.state == .unknown || isMeasuredPort(destination))
+                && !ribbons.contains(where: { $0.to == destination.endpoint }) {
                 guard let end = end(destination.endpoint) else {
                     continue
                 }
                 ribbons.append(Ribbon(
-                    from: source.endpoint,
+                    from: source,
                     to: destination.endpoint,
                     start: origin,
                     end: end,

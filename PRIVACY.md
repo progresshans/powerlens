@@ -19,10 +19,13 @@ PowerLens may read the following local information, depending on what macOS and 
 - battery serial number or hardware battery identifier
 - adapter description, negotiated input power, voltage, current, and rated power
 - estimated system load and low power mode state
+- USB product names, port numbers, and per-port power, voltage, current, and allocated power when More Precise is active, including when selected by Automatic
 - the current energy mode (Automatic, Low Power, or High Power) read with `pmset -g`, shown in the popover and not stored
 - thermal state
 - the frontmost app name and bundle identifier, saved with history samples
 - the CPU, GPU, and Neural Engine energy macOS attributes to each running app, including its helper processes and the system services working for it, with each app's name and location, to list the apps using the most energy in the popover and Dashboard; this is sampled only while one of them is open and is not stored
+
+PowerLens checks USB connections on each More Precise refresh. It uses temporary registry entry IDs and the power sample counter to recognize a reconnection while macOS still reports the previous device’s power. These values, device names, and per-port readings stay in memory and are excluded from history and exports. Total system power includes power supplied to USB devices.
 
 ## Data Stored Locally
 

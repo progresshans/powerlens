@@ -1,0 +1,98 @@
+import Foundation
+
+/// A single PowerOutDetails read. Connection identity and freshness metadata
+/// stay here and in the tracker, never in the exported telemetry model.
+struct PortPowerReport {
+    struct Sample: Equatable {
+        let portIndex: Int?
+        let watts: Double
+        let voltageV: Double?
+        let currentA: Double?
+        let allocatedW: Double?
+        let accumulatorCount: UInt64?
+
+        func output(named name: String?) -> PortPowerOutput {
+            PortPowerOutput(
+                portIndex: portIndex, watts: watts, voltageV: voltageV,
+                currentA: currentA, allocatedW: allocatedW, deviceName: name
+            )
+        }
+
+        /// The counter can reset. A changed allocation alone is not evidence
+        /// that macOS has sampled the new device's actual draw.
+        func isSameMeasurement(as previous: Self) -> Bool {
+            if let accumulatorCount, let lastCount = previous.accumulatorCount, accumulatorCount != lastCount {
+                return false
+            }
+            return watts == previous.watts
+        }
+    }
+
+    let samples: [Sample]
+    /// Only a complete read can establish that a previous record disappeared.
+    let isComplete: Bool
+
+    init(_ value: Any?) {
+        guard let entries = value as? [Any] else {
+            samples = []
+            isComplete = value == nil
+            return
+        }
+
+        var parsed: [Sample] = []
+        var byPort: [Int: Sample] = [:]
+        var conflicts: Set<Int> = []
+        var complete = true
+        for entry in entries {
+            guard let fields = entry as? [String: Any], let sample = Self.parse(fields) else {
+                complete = false
+                continue
+            }
+            // Preserve unnumbered outputs, but never infer an identity from
+            // their order. Count identical duplicates once and omit conflicts.
+            if let port = sample.portIndex {
+                if let previous = byPort[port] {
+                    if previous != sample { conflicts.insert(port) }
+                    continue
+                }
+                byPort[port] = sample
+            }
+            if sample.watts > 0 { parsed.append(sample) }
+        }
+        samples = parsed.filter { $0.portIndex.map(conflicts.contains) != true }
+        isComplete = complete && conflicts.isEmpty
+    }
+
+    private static func parse(_ fields: [String: Any]) -> Sample? {
+        typealias Key = TelemetrySystemContract.PowerOutDetailsKey
+        func number(_ key: Key) -> NSNumber? {
+            guard let value = fields[key.rawValue] as? NSNumber,
+                  CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite else {
+                return nil
+            }
+            return value
+        }
+        func positiveValue(_ key: Key) -> Double? {
+            guard let value = number(key) else { return nil }
+            let scaled = value.doubleValue / 1000
+            return scaled > 0 ? scaled : nil
+        }
+
+        guard let power = number(.watts), power.doubleValue >= 0 else { return nil }
+        var port: Int?
+        if fields[Key.portIndex.rawValue] != nil {
+            guard let index = number(.portIndex), let value = UInt32(exactly: index), value > 0 else {
+                return nil
+            }
+            port = Int(value)
+        }
+        return Sample(
+            portIndex: port,
+            watts: power.doubleValue / 1000,
+            voltageV: positiveValue(.voltage),
+            currentA: positiveValue(.current),
+            allocatedW: positiveValue(.allocatedPower),
+            accumulatorCount: number(.accumulatorCount).flatMap { UInt64(exactly: $0) }
+        )
+    }
+}

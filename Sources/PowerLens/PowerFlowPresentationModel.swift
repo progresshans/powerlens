@@ -15,12 +15,21 @@ enum PowerFlowEndpointRole: Equatable, Sendable {
     case system
     case battery
     case charge
+    /// The USB-C ports supplying connected devices, drawn as one destination.
+    case devices
 }
 
 struct PowerFlowEndpointModel: Equatable, Sendable {
     let role: PowerFlowEndpointRole
     let watts: Double?
-    var value: String { watts.map(Formatters.power) ?? L10n.text("common.none") }
+    /// A device just plugged in whose power macOS has not reported yet.
+    var isMeasuring = false
+    var value: String {
+        if isMeasuring {
+            return L10n.text("flow.value.measuring")
+        }
+        return watts.map(Formatters.power) ?? L10n.text("common.none")
+    }
 
 }
 
@@ -42,6 +51,12 @@ struct PowerFlowPresentationModel: Equatable, Sendable {
     let state: PowerFlowDiagramState
     let connectionStyle: PowerFlowConnectionStyle
     let routes: [PowerFlowRouteModel]
+    /// Set when connected devices are drawn as their own destination.
+    let deviceSplit: PowerFlowDeviceSplit?
+    /// The charger and the battery both supply the Mac and connected devices.
+    /// Which source feeds which destination cannot be measured, so the flow
+    /// gathers the sources into one strand and then divides it.
+    let mergesSources: Bool
 
     var showsConnections: Bool {
         connectionStyle != .hidden
@@ -55,34 +70,52 @@ struct PowerFlowPresentationModel: Equatable, Sendable {
         // A connection requires a complete, balanced set of displayed values.
         state = readings.hasBalancedFlow ? readings.state : .unknown
         connectionStyle = readings.hasBalancedFlow ? .solid : .hidden
-        routes = Self.routes(readings)
+        deviceSplit = readings.deviceSplit
+        let routes = Self.routes(readings, pending: snapshot.pendingPortOutputs ?? [])
+        self.routes = routes
+        mergesSources = readings.hasTwoSupplies && routes.contains { $0.target.role == .devices }
     }
 
-    private static func routes(_ readings: PowerFlowReadings) -> [PowerFlowRouteModel] {
-        let system = endpoint(readings.systemPower, role: .system)
-        guard readings.hasBalancedFlow else {
-            let sourceRole: PowerFlowEndpointRole = readings.isExternalPower ? .input : .battery
-            let source = endpoint(nil, role: sourceRole)
-            return [PowerFlowRouteModel(source: source, target: system, role: sourceRole)]
-        }
+    private static func routes(
+        _ readings: PowerFlowReadings,
+        pending: [PendingPortOutput]
+    ) -> [PowerFlowRouteModel] {
+        let system = endpoint(readings.macPower, role: .system)
         let input = endpoint(readings.inputPower, role: .input)
         let battery = endpoint(readings.batteryPower, role: readings.state == .charging ? .charge : .battery)
 
+        // Every port supplying a device is one destination after the Mac, so
+        // the battery keeps the bottom row and the flow stays small however
+        // many devices are plugged in; the details list each one. Devices
+        // still being measured, with none reporting yet, rest on a strand
+        // that takes nothing off the Mac.
+        var destinations = [system]
+        if let devices = readings.deviceSplit?.devices {
+            destinations.append(PowerFlowEndpointModel(role: .devices, watts: devices.watts))
+        } else if !pending.isEmpty {
+            destinations.append(PowerFlowEndpointModel(role: .devices, watts: nil, isMeasuring: true))
+        }
+
+        guard readings.hasBalancedFlow else {
+            let sourceRole: PowerFlowEndpointRole = readings.isExternalPower ? .input : .battery
+            let source = endpoint(nil, role: sourceRole)
+            return destinations.map { PowerFlowRouteModel(source: source, target: $0, role: sourceRole) }
+        }
+
         switch readings.state {
         case .underpowered:
-            return [
-                PowerFlowRouteModel(source: input, target: system, role: .input),
-                PowerFlowRouteModel(source: battery, target: system, role: .battery),
-            ]
+            // Keep a connected but idle charger visible. Only positive
+            // supplies contribute links or take part in a merge.
+            return [(input, PowerFlowEndpointRole.input), (battery, .battery)].flatMap { source, role in
+                destinations.map { PowerFlowRouteModel(source: source, target: $0, role: role) }
+            }
         case .discharging:
-            return [PowerFlowRouteModel(source: battery, target: system, role: .battery)]
+            return destinations.map { PowerFlowRouteModel(source: battery, target: $0, role: .battery) }
         case .charging:
-            return [
-                PowerFlowRouteModel(source: input, target: system, role: .input),
-                PowerFlowRouteModel(source: input, target: battery, role: .charge),
-            ]
+            return destinations.map { PowerFlowRouteModel(source: input, target: $0, role: .input) }
+                + [PowerFlowRouteModel(source: input, target: battery, role: .charge)]
         case .holding, .directPower, .unknown:
-            return [PowerFlowRouteModel(source: input, target: system, role: .input)]
+            return destinations.map { PowerFlowRouteModel(source: input, target: $0, role: .input) }
         }
     }
 

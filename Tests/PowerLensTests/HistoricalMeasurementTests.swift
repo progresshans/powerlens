@@ -49,6 +49,29 @@ struct HistoricalMeasurementTests {
     }
 
     @Test
+    func savedSamplesKeepTheTotalWithoutLiveUSBDetails() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"))
+        let sample = makeTelemetrySnapshot(
+            batteryCurrentA: -5.3 / 12.25, batteryPowerW: 5.3, adapterInputPowerW: 19,
+            systemLoadW: 24.3, powerMeasurementSetSource: .smc,
+            portPowerOutputs: [
+                .init(portIndex: 2, watts: 7.8, voltageV: nil, currentA: nil, allocatedW: nil, deviceName: "Phone"),
+            ],
+            pendingPortOutputs: [.init(portIndex: 3, deviceName: "Hub")]
+        )
+        try await store.append(sample)
+        let saved = try await store.loadRecent(since: sample.timestamp)
+        let row = try #require(saved.first)
+        #expect(row.portPowerOutputs == nil && row.pendingPortOutputs == nil)
+        #expect(row.systemLoadW == 24.3)
+        #expect(sample.primaryDisplayedPower?.watts == 16.5)
+        #expect(RecentPowerSample(snapshot: sample).systemW == 24.3)
+        #expect(RecentPowerSample(snapshot: row).systemW == 24.3)
+    }
+
+    @Test
     func preciseTimestampsControlFilteringAndOrderWithinOneSecond() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

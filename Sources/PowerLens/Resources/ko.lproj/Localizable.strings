@@ -123,10 +123,10 @@
 "status.optimizedCharging.holding" = "배터리를 아끼려고 충전을 잠시 미뤘어요";
 "status.optimizedCharging.discharging" = "충전을 미루고 배터리를 쓰고 있어요";
 
-"status.subheadline.deficit" = "Mac이 들어오는 전력보다 %@ 더 쓰고 있어요";
-"status.subheadline.powerLimited" = "지금은 Mac이 쓰는 만큼 전력이 들어오지 않아요";
+"status.subheadline.deficit" = "전체 사용 전력이 입력보다 %@ 높아요";
+"status.subheadline.powerLimited" = "지금은 쓰는 만큼 전력이 들어오지 않아요";
 "status.subheadline.holdingCurrentLevel" = "배터리는 쓰지 않고 그대로 지키고 있어요";
-"status.subheadline.inputVsLoad" = "들어오는 전력 %@ · Mac이 쓰는 전력 %@";
+"status.subheadline.inputVsLoad" = "들어오는 전력 %@ · 전체 사용 전력 %@";
 "status.subheadline.tightHeadroom" = "충전에 쓸 수 있는 여유 전력이 거의 없어요";
 "status.subheadline.ratedHeadroom" = "충전기 최대 출력까지 %@쯤 여유가 있어요";
 "status.subheadline.currentChargerHealthy" = "지금 충전기로 충분해요";
@@ -151,7 +151,7 @@
 "diag.manualLimit.chargingBeyond.message" = "충전 한도 설정은 그대로예요. macOS의 배터리 관리나 ‘지금 완전히 충전’ 요청 때문에 한도를 넘어 충전될 수 있어요. PowerLens는 지금 흐름은 볼 수 있지만, macOS가 어디까지 채울지는 알 수 없어요.";
 "diag.manualLimit.above.message" = "충전 한도 설정은 그대로이고, 지금 잔량이 한도보다 높아요. macOS의 배터리 관리나 ‘지금 완전히 충전’ 요청 때문일 수 있어요.";
 "diag.powerDeliveryShortfall.title" = "배터리가 모자란 만큼 채우고 있어요";
-"diag.powerDeliveryShortfall.message" = "들어오는 전력은 %@, Mac이 쓰는 전력은 %@예요.";
+"diag.powerDeliveryShortfall.message" = "들어오는 전력은 %@, 전체 사용 전력은 %@예요.";
 "diag.temperatureHigh.title" = "배터리가 뜨거워요";
 "diag.temperatureHigh.message" = "지금 %@예요. 충전이 잠시 느려질 수 있어요.";
 "diag.temperatureWarm.title" = "배터리가 따뜻해요";
@@ -172,12 +172,13 @@
 "ui.window.settings" = "PowerLens 설정";
 
 "ui.metric.battery" = "배터리";
-"ui.metric.load" = "Mac 사용 전력";
+"ui.metric.load" = "전체 사용 전력";
 "ui.metric.portablePower" = "배터리 전원";
 "ui.metric.powerIn" = "충전기 전력";
 "ui.metric.ratedPowerDetail" = "최대 %@";
 "ui.metric.adapterNotConnected" = "충전기가 연결되지 않았어요";
-"ui.metric.systemLoad" = "Mac 사용 전력";
+"ui.metric.systemLoad" = "전체 사용 전력";
+"ui.metric.macPower" = "Mac 사용 전력";
 "ui.metric.noForegroundApp" = "활성 전면 앱 없음";
 "ui.metric.batteryTemp" = "온도";
 "ui.metric.thermalStateDetail" = "열 상태 %@";
@@ -233,6 +234,13 @@
 "ui.flow.tooltip.displayBattery" = "화면 계산: 배터리 %@ = 시스템 %@";
 "ui.flow.tooltip.inputFromAnchor" = "유입 표시값은 원본 유입이 아니라 시스템 기준값에 배터리 흐름을 더하거나 빼서 계산합니다.";
 "ui.flow.tooltip.smcTiming" = "SMC 전력값은 서로 다른 시점에 갱신될 수 있어 계산한 유입이 원본 유입과 다를 수 있습니다.";
+"ui.flow.tooltip.devicesSplit" = "화면 계산: Mac %1$@ = 시스템 %2$@ − 연결된 기기 %3$@";
+"ui.flow.tooltip.devicesNotSplit" = "USB 출력 합계 %@를 현재 시스템 부하에서 분리하기 어려워 Mac에 전체 값을 표시합니다.";
+"ui.flow.tooltip.devicesMerged" = "충전기와 배터리가 함께 전력을 대고 있어, 두 공급원을 한 줄로 모은 뒤 Mac과 연결된 기기로 나눠 그립니다. 어느 쪽이 포트로 가는지는 센서로 알 수 없습니다.";
+"ui.flow.tooltip.port" = "USB-C 포트 %1$@: %2$@ (%3$@ × %4$@)";
+"ui.flow.tooltip.portNamed" = "%1$@ (%2$@)";
+"ui.flow.tooltip.portMeasuring" = "USB-C 포트 %@: 측정 중. macOS는 기기를 꽂고 약 1분 뒤에 포트 전력을 알려 줍니다.";
+"ui.flow.tooltip.portTiming" = "포트 값은 약 1분 평균이며, 기기를 뽑은 뒤에도 최대 1분 동안 남을 수 있습니다.";
 "ui.flow.tooltip.adjust.inputFloor" = "계산된 유입이 0W보다 작아 0W로 맞추고, 배터리 값을 시스템 부하에 맞췄습니다.";
 "ui.flow.tooltip.adjust.inputRating" = "계산된 유입이 어댑터 정격(%@)보다 커서 정격으로 맞추고, 배터리 값을 조정했습니다.";
 "ui.flow.tooltip.adjustedBatteryCharge" = "표시용 배터리 충전: %@ (계산값)";
@@ -366,11 +374,12 @@
 "status.title.timeRemaining" = "%@ 더 쓸 수 있어요";
 "status.subtitle.macUsing" = "지금 Mac이 %@를 쓰고 있어요";
 "status.title.shortfall" = "들어오는 전력이 모자라요";
-"status.subtitle.shortfall" = "Mac이 들어오는 전력보다 %@ 더 쓰고 있어요";
+"status.subtitle.shortfall" = "전체 사용 전력이 입력보다 %@ 높아요";
 "status.title.assist" = "배터리가 잠깐 힘을 보태고 있어요";
-"status.subtitle.assist" = "Mac이 충전기보다 %@ 더 쓰고 있어요";
+"status.subtitle.assist" = "배터리가 %@를 공급하고 있어요";
 "status.title.charging" = "배터리를 충전하고 있어요";
 "status.subtitle.chargingSplit" = "Mac에 %@를 쓰고, 남은 %@로 채우고 있어요";
+"status.subtitle.chargingWithDevices" = "Mac %@ · USB %@ · 배터리 %@";
 "status.title.holding" = "충전기만으로 충분해요";
 "status.subtitle.holding" = "배터리는 쓰지 않고 %@를 그대로 지키고 있어요";
 "status.title.sourceTransition" = "전원 연결이 바뀌었어요";
@@ -389,15 +398,19 @@
 "tile.battery.steady" = "그대로예요";
 "tile.battery.connected" = "충전기 연결됨";
 "tile.battery.limit" = "충전 한도 %@";
-"tile.mac.average" = "지난 1시간 평균 %@";
+"tile.mac.average" = "1시간 평균 %@ (USB 포함)";
 "tile.mac.collecting" = "최근 기록을 모으고 있어요";
 "tile.mac.historyUnavailable" = "최근 기록을 불러오지 못했어요";
 "sidebar.status.detail" = "배터리 %1$@ · Mac %2$@";
 "flow.node.charger" = "충전기";
 "flow.node.battery" = "배터리";
 "flow.node.mac" = "Mac";
+"flow.node.devices" = "USB 포트";
+"ui.detail.usbPort" = "포트 %@";
+"flow.value.measuring" = "측정 중";
 "flow.note.ofRated" = "최대 %@ 중 %@";
 "flow.note.mac" = "Mac이 쓰는 전력";
+"flow.note.devices" = "USB-C로 나가는 전력";
 "flow.note.batteryCharging" = "배터리를 채우는 전력";
 "flow.note.batteryDischarging" = "배터리에서 나오는 전력";
 "energyMode.title" = "에너지 모드";
@@ -419,6 +432,7 @@
 "ui.readingPowerData.hint" = "보통 2초면 끝나요";
 "ui.refresh" = "새로고침";
 "dashboard.lastHour" = "지난 1시간";
+"dashboard.lastHour.total" = "전체 (USB 포함)";
 "dashboard.lastHour.collecting" = "몇 분 뒤에 그래프가 보여요";
 "dashboard.insights" = "알아두면 좋아요";
 "insight.health.detail" = "최대 용량 %@ · 충전 %@";
@@ -431,7 +445,7 @@
 "charger.usage.half" = "최대 출력의 절반쯤 쓰고 있어요";
 "charger.usage.high" = "최대 출력에 가깝게 쓰고 있어요";
 "charger.usage.full" = "최대 출력을 거의 다 쓰고 있어요";
-"charger.usage.shortfall" = "Mac이 쓰는 것보다 적게 들어와요";
+"charger.usage.shortfall" = "전체 사용 전력보다 적게 들어와요";
 "battery.title.good" = "배터리 상태가 좋아요";
 "battery.title.aged" = "배터리가 조금 지쳤어요";
 "battery.title.service" = "배터리를 바꿀 때가 됐어요";
