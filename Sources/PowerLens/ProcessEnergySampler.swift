@@ -1,16 +1,15 @@
-import Darwin
 import Foundation
 import OSLog
 
-/// A single app's recent energy impact, used for the "high energy usage"
-/// readout. `energyImpact` approximates Activity Monitor's energy-impact score
-/// by combining CPU load (percent of one core) with idle wakeups per second for
-/// the app and its helper processes. It is a relative indicator, not Apple's
-/// exact (private) value.
+/// A single app's recent energy use, for "Using Significant Energy": the
+/// average power, in watts, of the CPU, GPU and Neural Engine energy macOS
+/// attributed to the app and the processes working for it over the last
+/// interval. The display, radios and storage are not included; macOS does
+/// not divide them among apps.
 struct AppEnergyUsage: Identifiable, Equatable, Sendable {
     let appPath: String
     let name: String
-    let energyImpact: Double
+    let watts: Double
 
     var id: String { appPath }
 }
@@ -24,70 +23,66 @@ extension ProcessEnergySampling {
     func reset() async {}
 }
 
-struct ProcessEnergyProcessSample: Sendable {
-    let pid: pid_t
-    let cpuNanoseconds: UInt64
-    let idleWakeups: UInt64
-    let appPath: String?
-}
-
-/// Samples per-process CPU time and aggregates it per `.app` bundle so that
-/// multi-process apps (browsers and their renderers, for example) are counted
-/// together. CPU usage is the dominant, publicly measurable proxy for energy
-/// impact; true per-app wattage is not exposed by a public macOS API.
-/// PowerLens itself, helpers inside its bundle included, is left out.
+/// Ranks apps by the energy macOS attributes to them. Each sample reads the
+/// running totals from `ProcessEnergyAccounts` and compares them with the
+/// previous sample's. PowerLens itself, helpers inside its bundle included,
+/// is left out, and so are macOS's own background agents.
 actor ProcessEnergySampler: ProcessEnergySampling {
     private static let performanceLog = OSLog(
         subsystem: "com.progresshans.powerlens",
         category: "ProcessEnergy"
     )
 
-    private struct Sample {
-        let cpuNanoseconds: UInt64
-        let idleWakeups: UInt64
-    }
-
-    /// Weight applied to idle wakeups per second when approximating Activity
-    /// Monitor's energy impact. CPU load (percent of one core) is the dominant
-    /// term; wakeups add a secondary cost so chatty, low-CPU apps still register.
-    private let idleWakeupWeight = 0.45
     private let minimumSampleInterval: TimeInterval
+    /// How soon the first list may follow a fresh baseline. Opening the
+    /// popover or the Dashboard starts one, and the store refreshes every
+    /// 3 seconds while either is open, so a short first window lets a glance
+    /// show the list. Later lists cover `minimumSampleInterval`.
+    private let firstSampleInterval: TimeInterval
     private let limit: Int
-    private let minimumImpact: Double
+    /// Apps below this average power are left out, so a Mac at rest does not
+    /// name apps that are barely running as its biggest users.
+    private let minimumWatts: Double
     /// PowerLens's own bundle. Sampling runs only while the popover or the
     /// Dashboard is open, and PowerLens works harder while they are, so
     /// ranking it would mostly measure the act of looking.
     private let excludedAppPath: String?
-    private let snapshotProvider: @Sendable () -> [ProcessEnergyProcessSample]
+    private let accountsProvider: @Sendable () -> [ProcessEnergyAccount]
 
-    private var previous: [pid_t: Sample] = [:]
+    private var previous: [ProcessEnergyAccount.Key: ProcessEnergyAccount.Energy] = [:]
     private var previousSampleTime: Date?
     private var lastResult: [AppEnergyUsage] = []
+    /// Whether a list has been measured since the last baseline.
+    private var hasMeasured = false
 
     init(
         minimumSampleInterval: TimeInterval = 10,
+        firstSampleInterval: TimeInterval = 2,
         limit: Int = 3,
-        minimumImpact: Double = 0.1
+        minimumWatts: Double = 0.01
     ) {
         self.minimumSampleInterval = minimumSampleInterval
+        self.firstSampleInterval = min(firstSampleInterval, minimumSampleInterval)
         self.limit = limit
-        self.minimumImpact = minimumImpact
+        self.minimumWatts = minimumWatts
         self.excludedAppPath = Self.ownBundlePath
-        self.snapshotProvider = Self.captureProcessSnapshot
+        self.accountsProvider = ProcessEnergyAccounts.capture
     }
 
     init(
         minimumSampleInterval: TimeInterval,
+        firstSampleInterval: TimeInterval = 2,
         limit: Int = 3,
-        minimumImpact: Double = 0.1,
+        minimumWatts: Double = 0.01,
         excludedAppPath: String? = nil,
-        snapshotProvider: @escaping @Sendable () -> [ProcessEnergyProcessSample]
+        accountsProvider: @escaping @Sendable () -> [ProcessEnergyAccount]
     ) {
         self.minimumSampleInterval = minimumSampleInterval
+        self.firstSampleInterval = min(firstSampleInterval, minimumSampleInterval)
         self.limit = limit
-        self.minimumImpact = minimumImpact
+        self.minimumWatts = minimumWatts
         self.excludedAppPath = excludedAppPath
-        self.snapshotProvider = snapshotProvider
+        self.accountsProvider = accountsProvider
     }
 
     /// This app's bundle as `proc_pidpath` reports it, or nil when it does not
@@ -97,18 +92,20 @@ actor ProcessEnergySampler: ProcessEnergySampling {
         return url.pathExtension == "app" ? url.path : nil
     }()
 
-    /// Discards the previous observation without scanning processes. A resumed
+    /// Discards the previous observation without reading anything. A resumed
     /// sample establishes a fresh baseline instead of averaging across a pause.
     func reset() async {
         previous.removeAll(keepingCapacity: true)
         previousSampleTime = nil
         lastResult = []
+        hasMeasured = false
     }
 
     func sample(now: Date = .now) async -> [AppEnergyUsage] {
         if let previousSampleTime {
             let elapsed = now.timeIntervalSince(previousSampleTime)
-            if elapsed >= 0, elapsed < minimumSampleInterval {
+            let interval = hasMeasured ? minimumSampleInterval : firstSampleInterval
+            if elapsed >= 0, elapsed < interval {
                 return lastResult
             }
         }
@@ -129,38 +126,24 @@ actor ProcessEnergySampler: ProcessEnergySampling {
             )
         }
 
-        let processSamples = snapshotProvider()
+        let accounts = accountsProvider()
         let wallSeconds = previousSampleTime.map { now.timeIntervalSince($0) } ?? 0
 
-        var current: [pid_t: Sample] = [:]
-        current.reserveCapacity(processSamples.count)
-        var perApp: [String: (name: String, cpuDelta: UInt64, wakeupDelta: UInt64)] = [:]
+        var current: [ProcessEnergyAccount.Key: ProcessEnergyAccount.Energy] = [:]
+        current.reserveCapacity(accounts.count)
+        var nanojoulesByApp: [String: Double] = [:]
 
-        for process in processSamples {
-            let sample = Sample(
-                cpuNanoseconds: process.cpuNanoseconds,
-                idleWakeups: process.idleWakeups
-            )
-            current[process.pid] = sample
+        for account in accounts {
+            current[account.key] = account.energy
 
             guard wallSeconds > 0,
-                  let previousSample = previous[process.pid],
-                  sample.cpuNanoseconds >= previousSample.cpuNanoseconds,
-                  let appPath = process.appPath,
-                  appPath != excludedAppPath else {
+                  let earlier = previous[account.key],
+                  account.appPath != excludedAppPath,
+                  !Self.isSystemAgent(appPath: account.appPath) else {
                 continue
             }
 
-            let cpuDelta = sample.cpuNanoseconds - previousSample.cpuNanoseconds
-            let wakeupDelta = sample.idleWakeups >= previousSample.idleWakeups
-                ? sample.idleWakeups - previousSample.idleWakeups
-                : 0
-            let existing = perApp[appPath]
-            perApp[appPath] = (
-                existing?.name ?? Self.appName(fromBundlePath: appPath),
-                (existing?.cpuDelta ?? 0) + cpuDelta,
-                (existing?.wakeupDelta ?? 0) + wakeupDelta
-            )
+            nanojoulesByApp[account.appPath, default: 0] += account.energy.attributed(since: earlier)
         }
 
         previous = current
@@ -168,123 +151,36 @@ actor ProcessEnergySampler: ProcessEnergySampling {
 
         guard wallSeconds > 0 else {
             lastResult = []
+            hasMeasured = false
             return []
         }
 
-        let intervalNanoseconds = wallSeconds * 1_000_000_000
-
-        lastResult = perApp
-            .map { path, value in
-                let cpuPercent = Double(value.cpuDelta) / intervalNanoseconds * 100
-                let wakeupsPerSecond = Double(value.wakeupDelta) / wallSeconds
-                return AppEnergyUsage(
+        hasMeasured = true
+        lastResult = nanojoulesByApp
+            .map { path, nanojoules in
+                AppEnergyUsage(
                     appPath: path,
-                    name: value.name,
-                    energyImpact: cpuPercent + wakeupsPerSecond * idleWakeupWeight
+                    name: Self.appName(fromBundlePath: path),
+                    watts: nanojoules / 1_000_000_000 / wallSeconds
                 )
             }
-            .filter { $0.energyImpact >= minimumImpact }
-            .sorted { $0.energyImpact > $1.energyImpact }
+            .filter { $0.watts >= minimumWatts }
+            .sorted { $0.watts > $1.watts }
             .prefix(limit)
             .map { $0 }
         return lastResult
     }
 
-    // MARK: - System access
-
-    /// The host's Mach time scale, read once.
-    private static let machTimebase: (numer: UInt32, denom: UInt32) = {
-        var info = mach_timebase_info_data_t()
-        guard mach_timebase_info(&info) == KERN_SUCCESS, info.numer > 0, info.denom > 0 else {
-            return (1, 1)
-        }
-        return (info.numer, info.denom)
-    }()
-
-    /// `proc_pid_rusage` counts CPU time in Mach time units, not nanoseconds.
-    /// On Apple silicon a unit is a 24 MHz tick, 125/3 ns. Read as
-    /// nanoseconds, CPU load came out about 42 times too low, and idle
-    /// wakeups decided the ranking.
-    static func nanoseconds(fromMachTime time: UInt64, numer: UInt32, denom: UInt32) -> UInt64 {
-        let divisor = UInt64(max(denom, 1))
-        let (high, low) = time.multipliedFullWidth(by: UInt64(numer))
-        // Only centuries of CPU time would not fit.
-        guard high < divisor else {
-            return .max
-        }
-        return divisor.dividingFullWidth((high, low)).quotient
-    }
-
-    static func captureProcessSnapshot() -> [ProcessEnergyProcessSample] {
-        runningPIDs().compactMap { pid in
-            guard let sample = metrics(pid: pid) else {
-                return nil
-            }
-            return ProcessEnergyProcessSample(
-                pid: pid,
-                cpuNanoseconds: sample.cpuNanoseconds,
-                idleWakeups: sample.idleWakeups,
-                appPath: appBundlePath(pid: pid)
-            )
-        }
-    }
-
-    private static func runningPIDs() -> [pid_t] {
-        let suggested = proc_listallpids(nil, 0)
-        guard suggested > 0 else {
-            return []
-        }
-
-        var pids = [pid_t](repeating: 0, count: Int(suggested) + 64)
-        let returned = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
-        guard returned > 0 else {
-            return []
-        }
-
-        return pids.filter { $0 > 0 }
-    }
-
-    private static func metrics(pid: pid_t) -> Sample? {
-        var usage = rusage_info_v4()
-        let result = withUnsafeMutablePointer(to: &usage) { pointer in
-            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
-                proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
-            }
-        }
-
-        guard result == 0 else {
-            return nil
-        }
-
-        return Sample(
-            cpuNanoseconds: nanoseconds(
-                fromMachTime: usage.ri_user_time + usage.ri_system_time,
-                numer: machTimebase.numer,
-                denom: machTimebase.denom
-            ),
-            idleWakeups: usage.ri_pkg_idle_wkups
-        )
-    }
-
-    private static func appBundlePath(pid: pid_t) -> String? {
-        // PROC_PIDPATHINFO_MAXSIZE (4 * MAXPATHLEN) is a C macro that is not
-        // imported into Swift, so its value is inlined here.
-        var buffer = [CChar](repeating: 0, count: 4096)
-        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        guard length > 0 else {
-            return nil
-        }
-
-        let bytes = buffer.prefix(Int(length)).map {
-            UInt8(bitPattern: $0)
-        }
-        let path = String(decoding: bytes, as: UTF8.self)
-        guard let range = path.range(of: ".app/") else {
-            return nil
-        }
-
-        let end = path.index(range.lowerBound, offsetBy: 4)
-        return String(path[..<end])
+    /// Whether an app is one of macOS's own background agents, which live
+    /// under /System/Library: the menu bar, the window manager, the Dock,
+    /// Control Center and the like. They cannot be quit, and several of them
+    /// work because the popover opened, so listing them would mostly measure
+    /// the act of looking. Finder and the apps in CoreServices' Applications
+    /// folder, such as Archive Utility, are apps people open and stay listed.
+    static func isSystemAgent(appPath: String) -> Bool {
+        appPath.hasPrefix("/System/Library/")
+            && appPath != "/System/Library/CoreServices/Finder.app"
+            && !appPath.hasPrefix("/System/Library/CoreServices/Applications/")
     }
 
     private static func appName(fromBundlePath path: String) -> String {

@@ -22,7 +22,7 @@ PowerLens may read the following local information, depending on what macOS and 
 - the current energy mode (Automatic, Low Power, or High Power) read with `pmset -g`, shown in the popover and not stored
 - thermal state
 - the frontmost app name and bundle identifier, saved with history samples
-- CPU time and idle wakeups of running apps and their helper processes, with each app's name and location, to list the apps using the most energy in the popover and Dashboard; this is sampled only while one of them is open and is not stored
+- the CPU, GPU, and Neural Engine energy macOS attributes to each running app, including its helper processes and the system services working for it, with each app's name and location, to list the apps using the most energy in the popover and Dashboard; this is sampled only while one of them is open and is not stored
 
 ## Data Stored Locally
 
