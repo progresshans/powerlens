@@ -49,6 +49,8 @@ The history database may include battery identifiers, adapter information, telem
 
 New telemetry samples also preserve the original timestamp, numeric measurement precision, and measurement-set source so saved power charts use the same inputs as the live display. This payload does not add app or hardware identifiers or store charging-policy or energy-mode metadata.
 
+When the Mac and USB shares can be separated, PowerLens also stores their two displayed wattages with the sample. Hourly and daily summaries keep their sums and a shared count. These numbers can indicate when connected devices drew power. They follow the same retention settings as other power history. No device name, USB identifier, port number, individual port reading or sample counter is stored. CSV and JSON exports continue to contain the original system load and omit the breakdown.
+
 Before upgrading an older history schema, PowerLens creates a local recovery copy in the same folder, named after the schema it holds, such as `history.sqlite3.schema-v4.sqlite3`. Each copy contains the pre-upgrade database, including its existing identifiers, and is readable only by the file owner. It lets you go back to the previous version soon after an update. A copy is kept for 14 days, even if some of its samples are older than your retention window, and the next daily cleanup after that deletes it, including with **Forever**. With **Don't keep**, copies are deleted at the next cleanup instead of after 14 days. They are not uploaded.
 
 The History settings control retention:
