@@ -152,6 +152,8 @@
 "diag.manualLimit.above.message" = "충전 한도 설정은 그대로이고, 지금 잔량이 한도보다 높아요. macOS의 배터리 관리나 ‘지금 완전히 충전’ 요청 때문일 수 있어요.";
 "diag.powerDeliveryShortfall.title" = "배터리가 모자란 만큼 채우고 있어요";
 "diag.powerDeliveryShortfall.message" = "들어오는 전력은 %@, 전체 사용 전력은 %@예요.";
+"diag.powerDeliveryShortfall.withUSB" = "입력은 %@이고, 전체 사용 전력 %@ 중 약 %@가 USB로 나가요.";
+"diag.powerDeliveryShortfall.usbAdvice" = "USB 기기에 별도 전원을 연결해 보세요.";
 "diag.temperatureHigh.title" = "배터리가 뜨거워요";
 "diag.temperatureHigh.message" = "지금 %@예요. 충전이 잠시 느려질 수 있어요.";
 "diag.temperatureWarm.title" = "배터리가 따뜻해요";

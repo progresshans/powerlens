@@ -129,7 +129,8 @@ struct LivePresentationIntegrationTests {
         var live = LiveTelemetryState()
         var tracker = PowerStateTracker()
         let start = Date(timeIntervalSince1970: 1_775_000_000)
-        let message = L10n.tr("diag.powerDeliveryShortfall.message", "19.0W", "24.3W")
+        let message = L10n.tr("diag.powerDeliveryShortfall.withUSB", "19.0W", "24.3W", "7.8W")
+            + " " + L10n.text("diag.powerDeliveryShortfall.usbAdvice")
         for offset in [0.0, 10, 15, 16] {
             // The first calm sample still uses the confirmed diagnostic evidence.
             let calm = offset == 16
@@ -157,6 +158,7 @@ struct LivePresentationIntegrationTests {
             } else {
                 #expect(state.powerDeliveryState == .sustainedShortfall)
                 #expect(state.confirmedShortfall?.systemLoadW == 24.3)
+                #expect(state.confirmedShortfall?.usbOutput?.watts == 7.8)
                 #expect(display.status.subtitle == L10n.tr("status.subtitle.shortfall", "5.3W"))
                 #expect(display.charger.caption == L10n.text("charger.usage.shortfall"))
                 #expect(display.notice?.message == message)
