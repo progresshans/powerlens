@@ -83,6 +83,8 @@ struct AggregatedTelemetryPoint: Identifiable, Equatable, Sendable {
     let avgTemperatureC: Double?
     let maxTemperatureC: Double?
     let sampleCount: Int
+    let powerSplit: RecordedPowerSplit?
+    let bucketSeconds: Int
 
     var id: Date { bucketStart }
 }
