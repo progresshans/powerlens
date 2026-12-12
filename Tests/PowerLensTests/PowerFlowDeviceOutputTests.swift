@@ -124,6 +124,63 @@ struct PowerFlowDeviceOutputTests {
         #expect(!graph.links.contains { $0.to == .devices })
     }
 
+    @Test(arguments: [8.2, 9.0])
+    func anIdleOrFlooredChargerDoesNotFeedTheUSBStrand(discharge: Double) {
+        func sample(measuring: Bool) -> TelemetrySnapshot {
+            makeTelemetrySnapshot(
+                batteryCurrentA: -discharge / 12.25, batteryPowerW: discharge, adapterInputPowerW: 0,
+                systemLoadW: 8.2, powerMeasurementSetSource: .smc,
+                portPowerOutputs: measuring ? [] : [phone(2)],
+                pendingPortOutputs: measuring ? [.init(portIndex: 1, deviceName: "Phone")] : []
+            )
+        }
+
+        let snapshot = sample(measuring: false)
+        let model = PowerFlowPresentationModel(snapshot: snapshot)
+        let flow = PowerFlowGraph(model: model)
+        #expect(flow.sources.map(\.watts) == [0, 8.2])
+        #expect(!model.mergesSources)
+        #expect(flow.links == [
+            .init(from: .battery, to: .mac, watts: 6.2),
+            .init(from: .battery, to: .devices, watts: 2),
+        ])
+        #expect(!PowerFlowTooltip.text(snapshot: snapshot).contains(L10n.text("ui.flow.tooltip.devicesMerged")))
+
+        let pending = graph(sample(measuring: true))
+        let layout = PowerFlowRibbonLayout(graph: pending, size: CGSize(width: 400, height: 150), metrics: .compact)
+        #expect(layout.ribbons.filter(\.isResting).map(\.from) == [.battery])
+    }
+
+    @Test
+    func aPendingPortRemainsVisibleWithoutInventingAnUnbalancedFlow() {
+        let sample = makeTelemetrySnapshot(
+            batteryCurrentA: .nan, systemLoadW: 12,
+            pendingPortOutputs: [.init(portIndex: 2, deviceName: "Phone")]
+        )
+        let flow = graph(sample)
+        #expect(flow.state == .unknown)
+        #expect(flow.links.isEmpty)
+        #expect(flow.destinations.map(\.value) == ["12.0W", L10n.text("flow.value.measuring")])
+    }
+
+    @Test(arguments: [true, false])
+    func roundingEachPortDownCannotHideAnImpossibleRawTotal(hasSystemSensor: Bool) {
+        let second = PortPowerOutput(portIndex: 2, watts: 5.049, voltageV: nil, currentA: nil, allocatedW: nil)
+        let snapshot = makeTelemetrySnapshot(
+            powerSource: .battery, externalConnected: false, batteryCurrentA: -10.06 / 12.25,
+            batteryPowerW: 10.06, adapterInputPowerW: nil, systemLoadW: hasSystemSensor ? 10.06 : nil,
+            portPowerOutputs: [phone(5.049), second]
+        )
+        let readings = PowerFlowReadings(snapshot: snapshot)
+        #expect(readings.systemPowerSource == (hasSystemSensor ? .measured : .powerBalance))
+        #expect(readings.deviceSplit == nil)
+        #expect(graph(snapshot).destinations.map(\.value) == ["10.1W"])
+        #expect(snapshot.primaryDisplayedPower?.watts == 10.1)
+        #expect(PowerFlowTooltip.text(snapshot: snapshot).contains(
+            L10n.tr("ui.flow.tooltip.devicesNotSplit", "10.098W")
+        ))
+    }
+
     @Test
     func aPortReadingLeftFromAnUnpluggedDeviceCannotTakeTheWholeSystemReading() {
         let snapshot = onBattery(systemW: 6.1, ports: [phone(11.4)])
@@ -256,7 +313,7 @@ struct PowerFlowDeviceOutputTests {
         let snapshot = onBattery(systemW: 20, ports: [phone(11.4)])
         let status = PowerStatusPresentation(snapshot: snapshot, resolvedState: nil)
 
-        #expect(PowerFlowPresentationModel.macPower(snapshot: snapshot, readings: PowerFlowReadings(snapshot: snapshot))?.watts == 8.6)
+        #expect(PowerFlowReadings(snapshot: snapshot).macPower?.watts == 8.6)
         #expect(status.subtitle == L10n.tr("status.subtitle.macUsing", "8.6W"))
     }
 
@@ -279,7 +336,7 @@ struct PowerFlowDeviceOutputTests {
         let port = PortPowerOutput(portIndex: 1, watts: 5.02, voltageV: nil, currentA: nil, allocatedW: nil)
         let snapshot = onBattery(systemW: 5.04, ports: [port])
 
-        #expect(PowerFlowPresentationModel.deviceSplit(snapshot: snapshot, readings: PowerFlowReadings(snapshot: snapshot)) == nil)
+        #expect(PowerFlowReadings(snapshot: snapshot).deviceSplit == nil)
         #expect(PowerFlowTooltip.text(snapshot: snapshot).contains(L10n.tr("ui.flow.tooltip.devicesNotSplit", "5.02W")))
     }
 

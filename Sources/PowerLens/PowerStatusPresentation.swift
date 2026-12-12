@@ -29,7 +29,7 @@ struct PowerStatusPresentation: Equatable, Sendable {
 
     init(snapshot: TelemetrySnapshot, resolvedState: ResolvedPowerState?, readings suppliedReadings: PowerFlowReadings? = nil) {
         let readings = suppliedReadings ?? PowerFlowReadings(snapshot: snapshot)
-        let macPower = PowerFlowPresentationModel.macPower(snapshot: snapshot, readings: readings)
+        let macPower = readings.macPower
 
         if !snapshot.externalConnected {
             tone = .neutral

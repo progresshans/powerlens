@@ -287,7 +287,8 @@ struct PowerFlowRibbonLayout: Equatable, Sendable {
             node.endpoint == .devices && node.watts == nil
         }
         // Resting strands leave the split when the sources are gathered.
-        let restingFrom = graph.links.contains { $0.from == .split } ? .split : graph.sources.first?.endpoint
+        let supply = graph.sources.first { ($0.watts ?? 0) > 0 } ?? graph.sources.first
+        let restingFrom = graph.links.contains { $0.from == .split } ? .split : supply?.endpoint
         if let source = restingFrom, let origin = start(source) {
             for destination in graph.destinations
             where (graph.state == .unknown || isMeasuredPort(destination))

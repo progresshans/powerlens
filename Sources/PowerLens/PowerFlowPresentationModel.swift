@@ -39,28 +39,6 @@ struct PowerFlowRouteModel: Equatable, Sendable {
     let role: PowerFlowEndpointRole
 }
 
-/// The power one USB-C port supplies, as drawn in the flow.
-struct PowerFlowPortShare: Equatable, Sendable {
-    /// The port's `PortIndex`, or a negative position when macOS gave none.
-    let id: Int
-    let power: DisplayedPowerMeasurement
-
-    var portIndex: Int? { id >= 0 ? id : nil }
-}
-
-/// The system reading divided into the Mac's own use and the power going out
-/// through each USB-C port to connected devices.
-struct PowerFlowDeviceSplit: Equatable, Sendable {
-    let mac: DisplayedPowerMeasurement
-    let ports: [PowerFlowPortShare]
-
-    /// Everything the ports supply together.
-    var devices: DisplayedPowerMeasurement {
-        let ticks = ports.reduce(0) { $0 + ($1.power.watts * 10).rounded(.toNearestOrEven) }
-        return DisplayedPowerMeasurement(watts: ticks / 10, isApproximate: false)
-    }
-}
-
 enum PowerFlowConnectionStyle: Equatable, Sendable {
     case solid
     case hidden
@@ -92,80 +70,17 @@ struct PowerFlowPresentationModel: Equatable, Sendable {
         // A connection requires a complete, balanced set of displayed values.
         state = readings.hasBalancedFlow ? readings.state : .unknown
         connectionStyle = readings.hasBalancedFlow ? .solid : .hidden
-        let deviceSplit = Self.deviceSplit(snapshot: snapshot, readings: readings)
-        self.deviceSplit = deviceSplit
-        let routes = Self.routes(readings, deviceSplit: deviceSplit, pending: snapshot.pendingPortOutputs ?? [])
+        deviceSplit = readings.deviceSplit
+        let routes = Self.routes(readings, pending: snapshot.pendingPortOutputs ?? [])
         self.routes = routes
-        mergesSources = readings.hasBalancedFlow && readings.state == .underpowered
-            && routes.contains { $0.target.role == .devices }
-    }
-
-    /// The system reading includes power the ports supply, so the Mac's own
-    /// share is the system reading minus port output.
-    static func deviceSplit(
-        snapshot: TelemetrySnapshot,
-        readings: PowerFlowReadings
-    ) -> PowerFlowDeviceSplit? {
-        guard readings.hasBalancedFlow,
-              let system = readings.systemPower,
-              let outputs = snapshot.portPowerOutputs else {
-            return nil
-        }
-        switch readings.state {
-        case .discharging, .charging, .holding, .directPower, .underpowered:
-            break
-        case .unknown:
-            return nil
-        }
-        // Each port is rounded on its own so the strands add up to the total
-        // taken off the Mac. A port that rounds to 0 W draws no strand.
-        let portTicks: [(id: Int, ticks: Double)] = outputs.enumerated().compactMap { offset, output in
-            let ticks = (output.watts * 10).rounded(.toNearestOrEven)
-            guard ticks.isFinite, ticks > 0 else {
-                return nil
-            }
-            return (output.portIndex ?? -(offset + 1), ticks)
-        }
-        let deviceTicks = portTicks.reduce(0) { $0 + $1.ticks }
-        let systemTicks = (system.watts * 10).rounded(.toNearestOrEven)
-        // A port can report its last reading for a minute after its device is
-        // unplugged, while the system reading has already dropped. Such a
-        // reading cannot take the whole system reading.
-        guard deviceTicks.isFinite, deviceTicks > 0, deviceTicks < systemTicks else {
-            return nil
-        }
-        return PowerFlowDeviceSplit(
-            mac: DisplayedPowerMeasurement(watts: (systemTicks - deviceTicks) / 10, isApproximate: true),
-            ports: portTicks.map {
-                PowerFlowPortShare(
-                    id: $0.id,
-                    power: DisplayedPowerMeasurement(watts: $0.ticks / 10, isApproximate: false)
-                )
-            }
-        )
-    }
-
-    /// What the Mac itself uses: its share of the flow when connected devices
-    /// are drawn separately, otherwise the whole system reading. Live readouts
-    /// use it so they agree with the Mac node in the flow.
-    static func macPower(
-        snapshot: TelemetrySnapshot,
-        readings: PowerFlowReadings
-    ) -> DisplayedPowerMeasurement? {
-        deviceSplit(snapshot: snapshot, readings: readings)?.mac ?? readings.systemPower
+        mergesSources = readings.hasTwoSupplies && routes.contains { $0.target.role == .devices }
     }
 
     private static func routes(
         _ readings: PowerFlowReadings,
-        deviceSplit: PowerFlowDeviceSplit?,
         pending: [PendingPortOutput]
     ) -> [PowerFlowRouteModel] {
-        let system = endpoint(deviceSplit?.mac ?? readings.systemPower, role: .system)
-        guard readings.hasBalancedFlow else {
-            let sourceRole: PowerFlowEndpointRole = readings.isExternalPower ? .input : .battery
-            let source = endpoint(nil, role: sourceRole)
-            return [PowerFlowRouteModel(source: source, target: system, role: sourceRole)]
-        }
+        let system = endpoint(readings.macPower, role: .system)
         let input = endpoint(readings.inputPower, role: .input)
         let battery = endpoint(readings.batteryPower, role: readings.state == .charging ? .charge : .battery)
 
@@ -175,16 +90,22 @@ struct PowerFlowPresentationModel: Equatable, Sendable {
         // still being measured, with none reporting yet, rest on a strand
         // that takes nothing off the Mac.
         var destinations = [system]
-        if let devices = deviceSplit?.devices {
+        if let devices = readings.deviceSplit?.devices {
             destinations.append(PowerFlowEndpointModel(role: .devices, watts: devices.watts))
         } else if !pending.isEmpty {
             destinations.append(PowerFlowEndpointModel(role: .devices, watts: nil, isMeasuring: true))
         }
 
+        guard readings.hasBalancedFlow else {
+            let sourceRole: PowerFlowEndpointRole = readings.isExternalPower ? .input : .battery
+            let source = endpoint(nil, role: sourceRole)
+            return destinations.map { PowerFlowRouteModel(source: source, target: $0, role: sourceRole) }
+        }
+
         switch readings.state {
         case .underpowered:
-            // Both sources reach every destination. `mergesSources` draws them
-            // gathered into one strand when there is more than one destination.
+            // Keep a connected but idle charger visible. Only positive
+            // supplies contribute links or take part in a merge.
             return [(input, PowerFlowEndpointRole.input), (battery, .battery)].flatMap { source, role in
                 destinations.map { PowerFlowRouteModel(source: source, target: $0, role: role) }
             }

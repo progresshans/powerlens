@@ -82,28 +82,19 @@ enum PowerFlowTooltip {
         guard let outputs = snapshot.portPowerOutputs, !outputs.isEmpty else {
             return measuring.isEmpty ? [] : measuring + [L10n.text("ui.flow.tooltip.portTiming")]
         }
-        let totalW = outputs.reduce(0) { $0 + $1.watts }
         var lines: [String] = []
-        if let split = PowerFlowPresentationModel.deviceSplit(snapshot: snapshot, readings: readings),
-           let system = readings.systemPower {
+        if let split = readings.deviceSplit, let system = readings.systemPower {
             lines.append(L10n.tr(
                 "ui.flow.tooltip.devicesSplit",
                 split.mac.formatted,
                 system.formatted,
                 split.devices.formatted
             ))
-            if readings.state == .underpowered {
+            if readings.hasTwoSupplies {
                 lines.append(L10n.text("ui.flow.tooltip.devicesMerged"))
             }
-        } else if readings.hasBalancedFlow, let system = readings.systemPower {
-            // Rounded as `deviceSplit` rounds them, so the note appears exactly
-            // when the ports were not taken off the Mac. A share that rounds to
-            // nothing needs no note.
-            let portTicks = outputs.map { ($0.watts * 10).rounded(.toNearestOrEven) }.filter { $0 > 0 }
-            let deviceTicks = portTicks.reduce(0, +)
-            if deviceTicks > 0, deviceTicks >= (system.watts * 10).rounded(.toNearestOrEven) {
-                lines.append(L10n.tr("ui.flow.tooltip.devicesNotSplit", rawPower(totalW, formatter: formatter)))
-            }
+        } else if let totalW = readings.rejectedDeviceTotalW {
+            lines.append(L10n.tr("ui.flow.tooltip.devicesNotSplit", rawPower(totalW, formatter: formatter)))
         }
         for output in outputs {
             let port = output.portIndex.map(String.init) ?? L10n.text("common.none")

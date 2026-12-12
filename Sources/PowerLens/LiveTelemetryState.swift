@@ -105,7 +105,7 @@ struct LivePowerPresentation {
         self.readings = readings
         tooltip = existingTooltip ?? PowerFlowTooltip.text(snapshot: snapshot, readings: readings)
         graph = PowerFlowGraph(model: PowerFlowPresentationModel(snapshot: snapshot, readings: readings))
-        macPower = PowerFlowPresentationModel.macPower(snapshot: snapshot, readings: readings)
+        macPower = readings.macPower
         status = isAwaitingSource ? .sourceTransition
             : PowerStatusPresentation(snapshot: snapshot, resolvedState: resolvedState, readings: readings)
         battery = .battery(snapshot: snapshot, resolvedState: resolvedState)
