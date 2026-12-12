@@ -150,7 +150,7 @@ struct DashboardNowPage: View {
         let average = values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
 
         return DashboardMetricCard(
-            title: L10n.text("ui.metric.systemLoad"),
+            title: L10n.text("ui.metric.macPower"),
             systemImage: "laptopcomputer",
             iconTint: LensPalette.mac,
             value: macPower?.formatted ?? L10n.text("common.none"),
@@ -170,7 +170,7 @@ struct DashboardNowPage: View {
                 Spacer()
                 HStack(spacing: 14) {
                     LegendItem(title: L10n.text("flow.node.charger"), color: LensPalette.charger)
-                    LegendItem(title: L10n.text("ui.metric.systemLoad"), color: LensPalette.mac)
+                    LegendItem(title: L10n.text("dashboard.lastHour.total"), color: LensPalette.mac)
                 }
             }
             if recentHistory.hasReadFailure {

@@ -123,10 +123,10 @@
 "status.optimizedCharging.holding" = "Charging Paused by Optimized Battery Charging";
 "status.optimizedCharging.discharging" = "Charging Delayed, Running on Battery";
 
-"status.subheadline.deficit" = "System load is about %@ higher than incoming power.";
-"status.subheadline.powerLimited" = "The Mac appears to be power-limited.";
+"status.subheadline.deficit" = "Total power use exceeds input by about %@.";
+"status.subheadline.powerLimited" = "Incoming power is below total demand.";
 "status.subheadline.holdingCurrentLevel" = "The adapter is covering system load while the battery stays nearly still.";
-"status.subheadline.inputVsLoad" = "Input %@ vs load %@.";
+"status.subheadline.inputVsLoad" = "Input %@ · Total power use %@";
 "status.subheadline.tightHeadroom" = "There is very little charging headroom right now.";
 "status.subheadline.ratedHeadroom" = "Adapter has about %@ of rated headroom.";
 "status.subheadline.currentChargerHealthy" = "The current charger looks healthy.";
@@ -151,7 +151,7 @@
 "diag.manualLimit.chargingBeyond.message" = "The charge limit is still set. macOS battery management or a Charge to Full Now request can charge past it. PowerLens can observe the current power flow, but cannot determine macOS's intended stopping percentage.";
 "diag.manualLimit.above.message" = "The charge limit is still set, and the battery is currently above it. macOS battery management or a Charge to Full Now request can produce this state. PowerLens cannot determine the earlier cause or intended target percentage.";
 "diag.powerDeliveryShortfall.title" = "The battery is covering the difference";
-"diag.powerDeliveryShortfall.message" = "Coming in: %@. Your Mac is using %@.";
+"diag.powerDeliveryShortfall.message" = "Input is %@. Total power use is %@.";
 "diag.temperatureHigh.title" = "Battery is hot";
 "diag.temperatureHigh.message" = "It’s %@ right now. Charging may slow down for a while.";
 "diag.temperatureWarm.title" = "Battery is warm";
@@ -172,12 +172,13 @@
 "ui.window.settings" = "PowerLens Settings";
 
 "ui.metric.battery" = "Battery";
-"ui.metric.load" = "Load";
+"ui.metric.load" = "Total Power Use";
 "ui.metric.portablePower" = "Portable power";
 "ui.metric.powerIn" = "Charger";
 "ui.metric.ratedPowerDetail" = "of %@ rated";
 "ui.metric.adapterNotConnected" = "Adapter not connected";
-"ui.metric.systemLoad" = "Mac Power";
+"ui.metric.systemLoad" = "Total Power Use";
+"ui.metric.macPower" = "Mac Power";
 "ui.metric.noForegroundApp" = "No active foreground app";
 "ui.metric.batteryTemp" = "Temperature";
 "ui.metric.thermalStateDetail" = "Thermal state %@";
@@ -234,7 +235,7 @@
 "ui.flow.tooltip.inputFromAnchor" = "The displayed input is calculated from the system reference by adding or subtracting the battery flow, not taken from the original input.";
 "ui.flow.tooltip.smcTiming" = "SMC power readings can update at different times, so the calculated input can differ from the original input.";
 "ui.flow.tooltip.devicesSplit" = "Display calculation: Mac %1$@ = system %2$@ − connected devices %3$@";
-"ui.flow.tooltip.devicesNotSplit" = "Connected devices report %@, which the current system reading cannot cover, so the Mac shows the whole reading.";
+"ui.flow.tooltip.devicesNotSplit" = "USB output of %@ cannot be separated from the current system load. The Mac shows the full reading.";
 "ui.flow.tooltip.devicesMerged" = "With both the charger and the battery supplying power, the flow gathers them into one strand and then divides it. The sensors cannot tell which one feeds the ports.";
 "ui.flow.tooltip.port" = "USB-C port %1$@: %2$@ (%3$@ × %4$@)";
 "ui.flow.tooltip.portNamed" = "%1$@ (%2$@)";
@@ -373,11 +374,12 @@
 "status.title.timeRemaining" = "%@ left on battery";
 "status.subtitle.macUsing" = "Your Mac is using %@ right now";
 "status.title.shortfall" = "Not enough power coming in";
-"status.subtitle.shortfall" = "Your Mac is using %@ more than is coming in";
+"status.subtitle.shortfall" = "Total power use exceeds input by %@";
 "status.title.assist" = "Battery is helping out briefly";
-"status.subtitle.assist" = "Your Mac is using %@ more than the charger provides";
+"status.subtitle.assist" = "The battery is supplying %@";
 "status.title.charging" = "Charging the battery";
 "status.subtitle.chargingSplit" = "%@ goes to your Mac and %@ into the battery";
+"status.subtitle.chargingWithDevices" = "Mac %@ · USB %@ · Battery %@";
 "status.title.holding" = "The charger is enough";
 "status.subtitle.holding" = "The battery is resting at %@";
 "status.title.sourceTransition" = "Power source changed";
@@ -396,7 +398,7 @@
 "tile.battery.steady" = "Holding steady";
 "tile.battery.connected" = "Charger connected";
 "tile.battery.limit" = "Charge limit %@";
-"tile.mac.average" = "Last hour average %@";
+"tile.mac.average" = "1h average %@ incl. USB";
 "tile.mac.collecting" = "Collecting recent readings";
 "tile.mac.historyUnavailable" = "Recent history isn’t available";
 "sidebar.status.detail" = "Battery %1$@ · Mac %2$@";
@@ -430,6 +432,7 @@
 "ui.readingPowerData.hint" = "This usually takes about 2 seconds";
 "ui.refresh" = "Refresh";
 "dashboard.lastHour" = "Last Hour";
+"dashboard.lastHour.total" = "Total incl. USB";
 "dashboard.lastHour.collecting" = "The chart appears in a few minutes";
 "dashboard.insights" = "Good to Know";
 "insight.health.detail" = "Maximum capacity %@ · %@";
@@ -442,7 +445,7 @@
 "charger.usage.half" = "Using about half of its maximum";
 "charger.usage.high" = "Close to its maximum";
 "charger.usage.full" = "Using nearly all of its maximum";
-"charger.usage.shortfall" = "Less than your Mac is using";
+"charger.usage.shortfall" = "Below total demand";
 "battery.title.good" = "Battery is in good shape";
 "battery.title.aged" = "Battery is somewhat worn";
 "battery.title.service" = "Time to replace the battery";

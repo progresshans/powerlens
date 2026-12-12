@@ -41,15 +41,18 @@ struct PowerFlowDeviceOutputTests {
 
     @Test
     func chargingKeepsTheBatteryOnTheBottomRow() {
-        let graph = graph(makeTelemetrySnapshot(
+        let sample = makeTelemetrySnapshot(
             isCharging: true,
             batteryCurrentA: 3.44,
             batteryPowerW: -46.4,
             adapterInputPowerW: 63.6,
             systemLoadW: 17.2,
             portPowerOutputs: [phone(10)]
-        ))
+        )
+        let graph = graph(sample)
+        let status = PowerStatusPresentation(snapshot: sample, resolvedState: nil)
 
+        #expect(status.subtitle == L10n.tr("status.subtitle.chargingWithDevices", "7.2W", "10.0W", "46.4W"))
         #expect(graph.state == .charging)
         #expect(graph.destinations.map(\.endpoint) == [.mac, .devices, .battery])
         #expect(graph.destinations.map(\.value) == ["7.2W", "10.0W", "46.4W"])

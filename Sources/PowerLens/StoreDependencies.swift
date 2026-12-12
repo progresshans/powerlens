@@ -100,8 +100,8 @@ struct RecentPowerSample: Equatable, Sendable, Identifiable {
 }
 
 extension RecentPowerSample {
-    /// Uses the same balanced values as the live readouts, so the chart agrees
-    /// with the cards above it.
+    /// History keeps the full system load. Per-port readings are live only,
+    /// so the chart cannot isolate the Mac's share retrospectively.
     init(snapshot: TelemetrySnapshot) {
         let readings = PowerFlowReadings(snapshot: snapshot)
         self.init(

@@ -93,7 +93,13 @@ struct PowerStatusPresentation: Equatable, Sendable {
             if readings.state == .charging,
                let macPower,
                let battery = readings.batteryPower {
-                subtitle = L10n.tr("status.subtitle.chargingSplit", macPower.formatted, battery.formatted)
+                if let devices = readings.deviceSplit?.devices {
+                    subtitle = L10n.tr(
+                        "status.subtitle.chargingWithDevices", macPower.formatted, devices.formatted, battery.formatted
+                    )
+                } else {
+                    subtitle = L10n.tr("status.subtitle.chargingSplit", macPower.formatted, battery.formatted)
+                }
             } else {
                 subtitle = snapshot.statusSubheadline(resolvedState: resolvedState)
             }

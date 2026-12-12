@@ -32,6 +32,21 @@ struct LocalizationTests {
             "insights.export.loadFailed",
             "tile.mac.historyUnavailable",
             "ui.metric.systemLoad",
+            "ui.metric.macPower",
+            "dashboard.lastHour.total",
+            "tile.mac.average",
+            "status.subtitle.chargingWithDevices",
+            "flow.node.devices",
+            "flow.note.devices",
+            "flow.value.measuring",
+            "ui.detail.usbPort",
+            "ui.flow.tooltip.devicesSplit",
+            "ui.flow.tooltip.devicesNotSplit",
+            "ui.flow.tooltip.devicesMerged",
+            "ui.flow.tooltip.port",
+            "ui.flow.tooltip.portNamed",
+            "ui.flow.tooltip.portMeasuring",
+            "ui.flow.tooltip.portTiming",
             "ui.flow.tooltip.displayedSystem",
             "ui.flow.tooltip.noCalculation",
             "ui.flow.tooltip.expression.charging",
@@ -108,6 +123,27 @@ struct LocalizationTests {
 
                 #expect(!localized.isEmpty)
                 #expect(localized != key)
+            }
+        }
+    }
+
+    @Test
+    func totalDemandIsNotAttributedToTheMacAlone() {
+        for language in [AppLanguage.english, .korean] {
+            func text(_ key: String) -> String {
+                language.bundle.localizedString(forKey: key, value: nil, table: "Localizable")
+            }
+            let keys = [
+                "status.subheadline.deficit", "status.subheadline.inputVsLoad",
+                "status.subtitle.shortfall", "status.subtitle.assist", "charger.usage.shortfall",
+                "diag.powerDeliveryShortfall.message", "ui.metric.systemLoad",
+            ]
+            for key in keys {
+                #expect(text(key) != key)
+                #expect(!text(key).contains("Mac"))
+            }
+            for key in ["tile.mac.average", "dashboard.lastHour.total", "status.subtitle.chargingWithDevices"] {
+                #expect(text(key).contains("USB"))
             }
         }
     }
