@@ -624,7 +624,7 @@ final class PowerLensStore: ObservableObject {
         activePersistencePolicy = .disabled
         if shouldWriteHistory {
             do {
-                try await historyStore.append(snapshot.historySnapshot)
+                try await historyStore.append(snapshot)
                 lastPersistedAt = snapshot.timestamp
                 recordHistorySuccess()
                 historyRevision += 1

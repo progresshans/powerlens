@@ -3,7 +3,7 @@ import SQLite3
 
 actor HistoryStore: HistoryStoring {
     // Three nominal one-minute saves. Longer gaps give no evidence of awake time.
-    private static let maximumAwakeGapSeconds = 180
+    static let maximumAwakeGapSeconds = 180
     private let databaseURL: URL
 
     init(databaseURL: URL? = nil) {
@@ -88,7 +88,9 @@ actor HistoryStore: HistoryStoring {
             ap.display_name,
             s.battery_power_source_code,
             s.sample_id,
-            s.measurement_payload
+            s.measurement_payload,
+            s.mac_share_mw,
+            s.usb_output_mw
         FROM telemetry_samples s
         LEFT JOIN batteries b ON b.battery_id = s.battery_id
         LEFT JOIN battery_states bs ON bs.battery_state_id = s.battery_state_id
@@ -114,7 +116,13 @@ actor HistoryStore: HistoryStoring {
         var result = sqlite3_step(statement)
         while result == SQLITE_ROW {
             if let snapshot = try snapshot(from: statement), snapshot.timestamp >= cutoffDate {
-                snapshots.append(StoredTelemetrySample(id: .database(sqlite3_column_int64(statement, 31)), snapshot: snapshot))
+                let split = RecordedPowerSplit(
+                    macW: SQLiteStatement.optionalDoubleValue(statement, index: 33).map { $0 / 1000 },
+                    usbW: SQLiteStatement.optionalDoubleValue(statement, index: 34).map { $0 / 1000 }
+                )
+                snapshots.append(StoredTelemetrySample(
+                    id: .database(sqlite3_column_int64(statement, 31)), snapshot: snapshot, powerSplit: split
+                ))
             }
             result = sqlite3_step(statement)
         }
@@ -130,7 +138,8 @@ actor HistoryStore: HistoryStoring {
         return snapshots.sorted { $0.snapshot.timestamp < $1.snapshot.timestamp }
     }
 
-    func append(_ snapshot: TelemetrySnapshot) async throws {
+    func append(record: StoredTelemetrySample) async throws {
+        let snapshot = record.snapshot
         let db = try openDatabase()
 
         defer {
@@ -151,7 +160,7 @@ actor HistoryStore: HistoryStoring {
             let appID = try upsertApp(snapshot: snapshot, timestamp: timestamp, using: db)
 
             try insertSample(
-                snapshot: snapshot,
+                record: record,
                 timestamp: timestamp,
                 batteryID: batteryID,
                 batteryStateID: batteryStateID,
@@ -377,7 +386,10 @@ actor HistoryStore: HistoryStoring {
             battery_temperature_count,
             first_sample_ts,
             first_is_charging,
-            last_is_charging
+            last_is_charging,
+            mac_share_sum_mw,
+            usb_output_sum_mw,
+            power_split_count
         )
         SELECT
             bucket,
@@ -404,7 +416,10 @@ actor HistoryStore: HistoryStoring {
             COUNT(battery_temperature_c_x100),
             MIN(ts),
             MAX(CASE WHEN first_position = 1 THEN is_charging END),
-            MAX(CASE WHEN last_position = 1 THEN is_charging END)
+            MAX(CASE WHEN last_position = 1 THEN is_charging END),
+            SUM(mac_share_mw) FILTER (WHERE usb_output_mw IS NOT NULL),
+            SUM(usb_output_mw) FILTER (WHERE mac_share_mw IS NOT NULL),
+            COUNT(mac_share_mw) FILTER (WHERE usb_output_mw IS NOT NULL)
         FROM ordered
         GROUP BY bucket
         """
@@ -418,6 +433,20 @@ actor HistoryStore: HistoryStoring {
             sqlite3_bind_int64(statement, 1, bucket)
             sqlite3_bind_int64(statement, 2, cutoff)
         }
+    }
+
+    /// Both queries append the two paired sums and their shared denominator.
+    /// Whole-system averages can include additional samples and must not be
+    /// used to reconstruct the Mac's share.
+    private static func averagePowerSplit(from statement: OpaquePointer?) -> RecordedPowerSplit? {
+        let count = Int(sqlite3_column_int64(statement, 13))
+        guard count > 0 else { return nil }
+        let divisor = Double(count) * 1000
+        return RecordedPowerSplit(
+            macW: SQLiteStatement.optionalDoubleValue(statement, index: 11).map { $0 / divisor },
+            usbW: SQLiteStatement.optionalDoubleValue(statement, index: 12).map { $0 / divisor },
+            sampleCount: count
+        )
     }
 
     func aggregatedSeries(
@@ -447,7 +476,10 @@ actor HistoryStore: HistoryStoring {
             AVG(battery_power_mw),
             AVG(battery_temperature_c_x100),
             MAX(battery_temperature_c_x100),
-            COUNT(*)
+            COUNT(*),
+            SUM(mac_share_mw) FILTER (WHERE usb_output_mw IS NOT NULL),
+            SUM(usb_output_mw) FILTER (WHERE mac_share_mw IS NOT NULL),
+            COUNT(mac_share_mw) FILTER (WHERE usb_output_mw IS NOT NULL)
         FROM telemetry_samples
         WHERE ts >= ? AND ts < ?
         GROUP BY bucket_start
@@ -486,7 +518,9 @@ actor HistoryStore: HistoryStoring {
                     avgBatteryPowerW: SQLiteStatement.optionalDoubleValue(statement, index: 7).map { $0 / 1000 },
                     avgTemperatureC: SQLiteStatement.optionalDoubleValue(statement, index: 8).map { $0 / 100 },
                     maxTemperatureC: SQLiteStatement.optionalDoubleValue(statement, index: 9).map { $0 / 100 },
-                    sampleCount: Int(sqlite3_column_int64(statement, 10))
+                    sampleCount: Int(sqlite3_column_int64(statement, 10)),
+                    powerSplit: Self.averagePowerSplit(from: statement),
+                    bucketSeconds: bucketSeconds
                 )
             )
             result = sqlite3_step(statement)
@@ -532,7 +566,11 @@ actor HistoryStore: HistoryStoring {
                  THEN battery_temperature_avg_c_x100
                  ELSE 1.0 * battery_temperature_sum_c_x100
                       / NULLIF(battery_temperature_count, 0) END,
-            battery_temperature_max_c_x100
+            battery_temperature_max_c_x100,
+            mac_share_sum_mw,
+            usb_output_sum_mw,
+            power_split_count,
+            bucket_seconds
         FROM history_rollups
         WHERE bucket_start >= ? AND bucket_start < ?
         ORDER BY observation_start ASC, bucket_seconds ASC
@@ -566,7 +604,9 @@ actor HistoryStore: HistoryStoring {
                     avgBatteryPowerW: SQLiteStatement.optionalDoubleValue(statement, index: 8).map { $0 / 1000 },
                     avgTemperatureC: SQLiteStatement.optionalDoubleValue(statement, index: 9).map { $0 / 100 },
                     maxTemperatureC: SQLiteStatement.optionalDoubleValue(statement, index: 10).map { $0 / 100 },
-                    sampleCount: Int(sqlite3_column_int64(statement, 1))
+                    sampleCount: Int(sqlite3_column_int64(statement, 1)),
+                    powerSplit: Self.averagePowerSplit(from: statement),
+                    bucketSeconds: Int(sqlite3_column_int64(statement, 14))
                 )
             )
             result = sqlite3_step(statement)
@@ -951,7 +991,9 @@ actor HistoryStore: HistoryStoring {
                 avgBatteryPowerW: first.avgBatteryPowerW,
                 avgTemperatureC: first.avgTemperatureC,
                 maxTemperatureC: first.maxTemperatureC,
-                sampleCount: first.sampleCount
+                sampleCount: first.sampleCount,
+                powerSplit: first.powerSplit,
+                bucketSeconds: first.bucketSeconds
             )
         }
 
@@ -1322,7 +1364,7 @@ actor HistoryStore: HistoryStoring {
     }
 
     private func insertSample(
-        snapshot: TelemetrySnapshot,
+        record: StoredTelemetrySample,
         timestamp: Int64,
         batteryID: Int64?,
         batteryStateID: Int64?,
@@ -1355,10 +1397,13 @@ actor HistoryStore: HistoryStoring {
             adapter_current_ma,
             system_load_mw,
             battery_power_source_code,
-            measurement_payload
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            measurement_payload,
+            mac_share_mw,
+            usb_output_mw
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
 
+        let snapshot = record.snapshot
         let payload = try HistoricalMeasurements(snapshot).encoded()
         try SQLiteStatement.executePrepared(sql, using: db) { statement in
             sqlite3_bind_int64(statement, 1, timestamp)
@@ -1391,6 +1436,8 @@ actor HistoryStore: HistoryStoring {
                 index: 23
             )
             SQLiteStatement.bind(payload, to: statement, index: 24)
+            SQLiteStatement.bind(HistoryValueCoding.milliwatts(from: record.powerSplit?.macW), to: statement, index: 25)
+            SQLiteStatement.bind(HistoryValueCoding.milliwatts(from: record.powerSplit?.usbW), to: statement, index: 26)
         }
     }
 

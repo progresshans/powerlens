@@ -54,4 +54,15 @@ struct StoredTelemetrySample: Sendable {
 
     let id: ID
     let snapshot: TelemetrySnapshot
+    let powerSplit: RecordedPowerSplit?
+
+    init(id: ID, snapshot: TelemetrySnapshot, powerSplit: RecordedPowerSplit?) {
+        self.id = id
+        self.snapshot = snapshot.historySnapshot
+        self.powerSplit = powerSplit
+    }
+
+    init(capturing snapshot: TelemetrySnapshot) {
+        self.init(id: .snapshot(snapshot.id), snapshot: snapshot, powerSplit: RecordedPowerSplit(snapshot: snapshot))
+    }
 }

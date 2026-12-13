@@ -338,10 +338,11 @@ struct PowerLensStoreTests {
         withExtendedLifetime(store) {}
     }
 
-    @Test
+    @Test(arguments: [true, false])
     @MainActor
-    func refreshOnceUpdatesStateAndPersistsWhenRequested() async {
+    func refreshOnceUpdatesStateAndPersistsWhenRequested(pending: Bool) async {
         let snapshot = makeTelemetrySnapshot(
+            batteryCurrentA: -4.2 / 12.25,
             batteryPowerW: 4.2,
             adapterInputPowerW: 12.5,
             systemLoadW: 16.7,
@@ -349,7 +350,7 @@ struct PowerLensStoreTests {
             portPowerOutputs: [
                 .init(portIndex: 1, watts: 3.8, voltageV: 5, currentA: 0.76, allocatedW: 5, deviceName: "Phone"),
             ],
-            pendingPortOutputs: [.init(portIndex: 2, deviceName: "Hub")]
+            pendingPortOutputs: pending ? [.init(portIndex: 2, deviceName: "Hub")] : []
         )
         let historicalSnapshot = snapshot.historySnapshot
         #expect(historicalSnapshot.portPowerOutputs == nil)
@@ -372,6 +373,8 @@ struct PowerLensStoreTests {
         #expect(store.lastRefreshAttemptAt == snapshot.timestamp.addingTimeInterval(60))
         #expect(store.telemetryHealth == .live)
         #expect(store.historyHealth == .available)
+        let split = await historyStore.lastPowerSplit
+        #expect(split == (pending ? nil : RecordedPowerSplit(macW: 12.9, usbW: 3.8)))
         #expect(await historyStore.appendedSnapshots() == [historicalSnapshot])
     }
 
@@ -1823,14 +1826,17 @@ private actor StubHistoryStore: HistoryStoring {
 
     private(set) var recentLoadCount = 0
 
-    func append(_ snapshot: TelemetrySnapshot) async throws {
+    private(set) var lastPowerSplit: RecordedPowerSplit?
+
+    func append(record: StoredTelemetrySample) async throws {
         if let appendGate {
             await appendGate.suspend()
         }
         if failAppend {
             throw StubHistoryError.writeFailed
         }
-        appended.append(snapshot)
+        appended.append(record.snapshot)
+        lastPowerSplit = record.powerSplit
         appendCount.update(appended.count)
     }
 

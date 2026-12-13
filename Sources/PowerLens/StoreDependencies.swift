@@ -12,7 +12,7 @@ protocol HistoryStoring: Sendable {
     func latestSampleTimestamp() async throws -> Date?
     func loadRecent(since cutoffDate: Date) async throws -> [TelemetrySnapshot]
     func loadRecentRecords(since cutoffDate: Date) async throws -> [StoredTelemetrySample]
-    func append(_ snapshot: TelemetrySnapshot) async throws
+    func append(record: StoredTelemetrySample) async throws
     func purge(olderThan cutoffDate: Date, rollupBucketSeconds: Int?) async throws
     func removeExpiredBackups(now: Date, discardingAll: Bool) async throws
     func summary(for range: DateInterval) async throws -> HistorySummary
@@ -30,11 +30,17 @@ protocol HistoryStoring: Sendable {
 }
 
 extension HistoryStoring {
+    /// Capture the aggregate before removing live-only fields. Exporters
+    /// receive only the stripped snapshot, never the per-port observations.
+    func append(_ snapshot: TelemetrySnapshot) async throws {
+        try await append(record: StoredTelemetrySample(capturing: snapshot))
+    }
+
     func removeExpiredBackups(now: Date, discardingAll: Bool) async throws {}
 
     func loadRecentRecords(since cutoffDate: Date) async throws -> [StoredTelemetrySample] {
         try await loadRecent(since: cutoffDate).map {
-            StoredTelemetrySample(id: .snapshot($0.id), snapshot: $0)
+            StoredTelemetrySample(capturing: $0)
         }
     }
 
@@ -96,24 +102,27 @@ struct RecentPowerSample: Equatable, Sendable, Identifiable {
     let date: Date
     let inputW: Double?
     let systemW: Double?
+    var powerSplit: RecordedPowerSplit?
     var id: StoredTelemetrySample.ID = .snapshot(UUID())
 }
 
 extension RecentPowerSample {
-    /// History keeps the full system load. Per-port readings are live only,
-    /// so the chart cannot isolate the Mac's share retrospectively.
+    /// The system series remains the original total, including USB.
+    /// Only a recorded pair can populate the separate series.
     init(snapshot: TelemetrySnapshot) {
         let readings = PowerFlowReadings(snapshot: snapshot)
         self.init(
             date: snapshot.timestamp,
             inputW: snapshot.externalConnected ? readings.inputPower?.watts : 0,
-            systemW: readings.systemPower?.watts
+            systemW: readings.systemPower?.watts,
+            powerSplit: RecordedPowerSplit(snapshot: snapshot, readings: readings)
         )
         id = .snapshot(snapshot.id)
     }
 
     init(record: StoredTelemetrySample) {
         self.init(snapshot: record.snapshot)
+        powerSplit = record.powerSplit
         id = record.id
     }
 }
