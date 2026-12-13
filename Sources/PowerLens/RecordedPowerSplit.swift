@@ -2,7 +2,8 @@ import Foundation
 
 /// The two values shown together in a balanced flow. Keep the exact displayed
 /// pair so rounding individual ports cannot change the Mac value on reload.
-/// Unavailable, pending and legacy samples have no pair, including in averages.
+/// A confirmed idle port contributes zero. Unknown, pending and legacy
+/// samples have no pair, including in averages.
 struct RecordedPowerSplit: Equatable, Sendable {
     let macW: Double
     let usbW: Double
@@ -10,18 +11,24 @@ struct RecordedPowerSplit: Equatable, Sendable {
 
     init?(macW: Double?, usbW: Double?, sampleCount: Int = 1) {
         guard let macW, let usbW, macW.isFinite, usbW.isFinite,
-              macW > 0, usbW > 0, sampleCount > 0 else { return nil }
+              macW >= 0, usbW >= 0, macW > 0 || usbW == 0, sampleCount > 0 else { return nil }
         self.macW = macW
         self.usbW = usbW
         self.sampleCount = sampleCount
     }
 
     init?(snapshot: TelemetrySnapshot, readings: PowerFlowReadings? = nil) {
-        guard snapshot.portPowerOutputs?.isEmpty == false,
+        guard let ports = snapshot.portPowerOutputs,
               snapshot.pendingPortOutputs?.isEmpty != false else { return nil }
         let flow = readings ?? PowerFlowReadings(snapshot: snapshot)
-        guard flow.systemPowerSource == .measured, let split = flow.deviceSplit else { return nil }
-        self.init(macW: split.mac.watts, usbW: split.devices.watts)
+        guard flow.systemPowerSource == .measured else { return nil }
+        if ports.isEmpty {
+            self.init(macW: flow.systemPower?.watts, usbW: 0)
+        } else {
+            // A rejected or sub-resolution reading is not a confirmed zero.
+            guard let split = flow.deviceSplit else { return nil }
+            self.init(macW: split.mac.watts, usbW: split.devices.watts)
+        }
     }
 }
 

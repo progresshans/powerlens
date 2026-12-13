@@ -10,7 +10,7 @@ struct DashboardNowPage: View {
     let refresh: () -> Void
     let loadRecent: @MainActor () async throws -> [RecentPowerSample]
     @ObservedObject var recentHistory: RecentPowerHistoryModel
-    @State private var prefersSplit: Bool?
+    @State private var showsSplit = false
 
     private var recentPower: [RecentPowerSample] { recentHistory.samples }
 
@@ -148,7 +148,9 @@ struct DashboardNowPage: View {
     }
 
     private func macCard(macPower: DisplayedPowerMeasurement?, series: PowerSplitSeries) -> some View {
-        let usesSplit = presentation.readings.deviceSplit != nil
+        // A connection change must not replace the Mac trend with a total
+        // that includes prior USB output.
+        let usesSplit = !series.points.isEmpty || presentation.readings.deviceSplit != nil
         let values = recentPower.compactMap(\.systemW)
         let average = usesSplit ? series.macAverageW : (values.isEmpty ? nil : values.reduce(0, +) / Double(values.count))
         let captionKey = usesSplit ? "tile.mac.splitAverage" : "tile.mac.average"
@@ -172,17 +174,13 @@ struct DashboardNowPage: View {
     }
 
     private func hourChartCard(series: PowerSplitSeries) -> some View {
-        let showsSplit = Binding(
-            get: { prefersSplit ?? (presentation.readings.deviceSplit != nil) },
-            set: { prefersSplit = $0 }
-        )
-        return VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(L10n.text("dashboard.lastHour"))
                     .font(.headline)
                 Spacer()
                 if !series.points.isEmpty && !recentHistory.hasReadFailure {
-                    PowerSplitPicker(showsSplit: showsSplit)
+                    PowerSplitPicker(showsSplit: $showsSplit)
                 } else {
                     totalLegend
                 }
@@ -191,7 +189,7 @@ struct DashboardNowPage: View {
                 Text(L10n.text("history.status.degraded.detail"))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 150, alignment: .center)
-            } else if showsSplit.wrappedValue && !series.points.isEmpty {
+            } else if showsSplit && !series.points.isEmpty {
                 PowerSplitChart(series: series).frame(height: 176)
             } else if recentPower.count >= 2 {
                 if !series.points.isEmpty { totalLegend }

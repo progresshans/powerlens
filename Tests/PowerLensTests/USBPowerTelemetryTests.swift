@@ -25,6 +25,7 @@ struct USBPowerTelemetryTests {
         #expect(replacement.portPowerOutputs == [])
         #expect(replacement.pendingPortOutputs == [.init(portIndex: 2, deviceName: "Hub")])
         #expect(replacement.primaryDisplayedPower?.watts == 20)
+        #expect(RecordedPowerSplit(snapshot: replacement) == nil)
 
         io.records = nil
         let waiting = try reader.readSnapshot()
@@ -34,6 +35,50 @@ struct USBPowerTelemetryTests {
         #expect(fresh.pendingPortOutputs == [])
         #expect(fresh.portPowerOutputs?.first?.deviceName == "Hub")
         #expect(fresh.primaryDisplayedPower?.watts == 18.7)
+    }
+
+    @Test
+    func disconnectKeepsTheMacLineWhileAReplacementWaitsForItsOwnReading() throws {
+        let io = Platform()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        func read() throws -> RecordedPowerSplit? {
+            RecordedPowerSplit(snapshot: try reader.readSnapshot())
+        }
+        let macOnly = try #require(RecordedPowerSplit(macW: 20, usbW: 0))
+        #expect(try read() == macOnly)
+        io.devices = [2: .init(devices: [1: "Phone"])]
+        #expect(try read() == nil)
+        io.records = [["PortIndex": 2, "Watts": 7800, "AccumulatorCount": 119]]
+        #expect(try read() == RecordedPowerSplit(macW: 12.2, usbW: 7.8))
+        io.devices = [:]
+        // macOS still exposes the disconnected phone's last reading.
+        #expect(try read() == macOnly)
+        io.records = nil
+        #expect(try read() == macOnly)
+
+        // Power-only devices can report output without a USB product name.
+        io.records = [["PortIndex": 1, "Watts": 1200]]
+        #expect(try read() == RecordedPowerSplit(macW: 18.8, usbW: 1.2))
+    }
+
+    @Test
+    func unavailableOrUnresolvedPortsMustNotBecomeZeroWatts() throws {
+        let io = Platform()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        io.devices = nil
+        #expect(try reader.readSnapshot().portPowerOutputs == nil)
+        io.devices = [2: .init(devices: [1: "Dock"])]
+        // Already attached at launch, so there is no pending row to guard on.
+        let dock = try reader.readSnapshot()
+        #expect(dock.pendingPortOutputs == [])
+        #expect(RecordedPowerSplit(snapshot: dock) == nil)
+        io.devices = [:]
+        io.records = "malformed"
+        #expect(try reader.readSnapshot().portPowerOutputs == nil)
+        io.records = [["PortIndex": 2, "Watts": 500], ["PortIndex": 2, "Watts": 800]]
+        #expect(try reader.readSnapshot().portPowerOutputs == nil)
+        io.records = [["PortIndex": 2, "Watts": 0]]
+        #expect(try RecordedPowerSplit(snapshot: reader.readSnapshot())?.usbW == 0)
     }
 
     @Test

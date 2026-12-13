@@ -115,10 +115,13 @@ struct LivePrecisionTelemetrySnapshotMapper {
             voltageV: batteryVoltageV,
             currentA: batteryCurrentA
         )
-        let ports = portArrivals.resolve(
-            connections: usbConnections,
-            report: PortPowerReport(batteryRegistry[batteryKey(.powerOutDetails)])
-        )
+        let report = PortPowerReport(batteryRegistry[batteryKey(.powerOutDetails)])
+        let ports = portArrivals.resolve(connections: usbConnections, report: report)
+        // A missing power record alone cannot distinguish a disconnected
+        // port from a device still waiting for its first report. Preserve
+        // anonymous power-only outputs even when the USB scan is empty.
+        let hasObservation = !ports.outputs.isEmpty || !ports.pending.isEmpty
+            || (report.isComplete && usbConnections?.isEmpty == true)
         let frontmostApp = environment.frontmostApplication
 
         return TelemetrySnapshot(
@@ -208,7 +211,7 @@ struct LivePrecisionTelemetrySnapshotMapper {
             ),
             frontmostAppBundleID: frontmostApp?.bundleIdentifier,
             frontmostAppName: frontmostApp?.localizedName,
-            portPowerOutputs: ports.outputs,
+            portPowerOutputs: hasObservation ? ports.outputs : nil,
             pendingPortOutputs: ports.pending
         )
     }

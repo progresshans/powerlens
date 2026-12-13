@@ -317,7 +317,7 @@
 "history.power.split" = "Mac · USB";
 "history.power.measuredOnly" = "Measured intervals only";
 "history.power.averages" = "Average Mac use and USB output for paired readings";
-"tile.mac.splitAverage" = "1h avg with USB output %@";
+"tile.mac.splitAverage" = "1h Mac average %@";
 "insights.chart.power.title" = "Power Flow";
 "insights.chart.power.subtitle" = "Power in vs system load";
 "insights.chart.health.title" = "Battery Health";

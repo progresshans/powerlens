@@ -112,6 +112,64 @@ struct HistoricalMeasurementTests {
         #expect(try await store.rollupSeries(for: range).isEmpty)
     }
 
+    @Test(arguments: [3600, 86400])
+    func confirmedZeroesSurviveStorageAndCountTowardsBothAverages(bucketSeconds: Int) async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"))
+        let start = Date(timeIntervalSince1970: 1_728_000_000)
+        let range = DateInterval(start: start, duration: Double(bucketSeconds))
+        let phone = PortPowerOutput(portIndex: 2, watts: 7.8, voltageV: nil, currentA: nil, allocatedW: nil)
+        let totals = [15.0, 24.3, 16.5, 28.2]
+        for (index, total) in totals.enumerated() {
+            let sample = makeTelemetrySnapshot(
+                timestamp: start.addingTimeInterval(Double(index) * 60),
+                adapterInputPowerW: total, systemLoadW: total, portPowerOutputs: index == 1 ? [phone] : [],
+                pendingPortOutputs: index == 3 ? [.init(portIndex: 3, deviceName: "Dock")] : []
+            )
+            try await store.append(sample)
+        }
+        let recent = try await store.loadRecentRecords(since: start).map(RecentPowerSample.init(record:))
+        #expect(recent.map(\.systemW) == totals)
+        let trace = PowerSplitSeries(recent: recent)
+        #expect(trace.points.map(\.segment) == [1, 1, 1])
+        #expect(trace.points.map(\.split.macW) == [15, 16.5, 16.5])
+        #expect(trace.points.map(\.split.usbW) == [0, 7.8, 0])
+        #expect(trace.macAverageW == 16)
+
+        let average = RecordedPowerSplit(macW: 16, usbW: 2.6, sampleCount: 3)
+        let raw = try await store.aggregatedSeries(for: range, bucketSeconds: bucketSeconds)
+        #expect(raw.first?.powerSplit == average)
+        #expect(raw.first?.avgSystemLoadW == 21)
+        try await store.purge(olderThan: range.end, rollupBucketSeconds: bucketSeconds)
+        let retained = try await store.rollupSeries(for: range)
+        #expect(retained.first?.powerSplit == average)
+        #expect(retained.first?.avgSystemLoadW == 21)
+    }
+
+    @Test
+    func aWholeBucketWithNoUSBPowerIsNotAMissingBucket() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"))
+        let start = Date(timeIntervalSince1970: 1_728_000_000)
+        let range = DateInterval(start: start, duration: 7200)
+        for (index, watts) in [12.0, 14.0, 16.0].enumerated() {
+            try await store.append(makeTelemetrySnapshot(
+                timestamp: start.addingTimeInterval(Double(index * 1800)),
+                systemLoadW: watts, portPowerOutputs: []
+            ))
+        }
+        try await store.purge(olderThan: range.end, rollupBucketSeconds: 3600)
+        let buckets = try await store.rollupSeries(for: range)
+        let trace = PowerSplitSeries(buckets: buckets)
+        #expect(trace.points.map(\.split.macW) == [13, 16])
+        #expect(trace.points.map(\.split.usbW) == [0, 0])
+        #expect(trace.points.map(\.split.sampleCount) == [2, 1])
+        #expect(trace.points.map(\.segment) == [1, 1])
+        #expect(trace.macAverageW == 14)
+    }
+
     @Test
     func versionFiveMigrationPreservesTotalsAndDoesNotInventUSBSamples() async throws {
         let directory = try temporaryDirectory()
@@ -166,7 +224,8 @@ struct HistoricalMeasurementTests {
         let snapshot = makeTelemetrySnapshot(systemLoadW: 20.045, portPowerOutputs: outputs)
         let expected = RecordedPowerSplit(macW: 17.6, usbW: 2.4)
         #expect(RecordedPowerSplit(snapshot: snapshot) == expected)
-        #expect(RecordedPowerSplit(snapshot: makeTelemetrySnapshot(portPowerOutputs: [])) == nil)
+        #expect(RecordedPowerSplit(snapshot: makeTelemetrySnapshot(portPowerOutputs: nil)) == nil)
+        #expect(RecordedPowerSplit(snapshot: makeTelemetrySnapshot(systemLoadW: nil, portPowerOutputs: [])) == nil)
         #expect(RecordedPowerSplit(snapshot: makeTelemetrySnapshot(systemLoadW: nil, portPowerOutputs: outputs)) == nil)
         #expect(RecordedPowerSplit(snapshot: makeTelemetrySnapshot(batteryCurrentA: .nan, portPowerOutputs: outputs)) == nil)
         try await store.append(snapshot)

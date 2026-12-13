@@ -87,7 +87,7 @@ Power sensors on a Mac update at slightly different moments, so raw readings rar
 
 With **More Precise** active, the live flow separates power supplied to USB-C devices from the Mac's own use when the readings allow it. **USB Ports** combines the outputs into one strand. **Show Details** lists individual ports and available device names. A newly connected device can show **Measuring** for up to 90 seconds while macOS averages its first reading. A port without a USB data connection can still report power.
 
-Power delivery warnings and the chart **Overview** use total system load, including USB output. When the history includes both measurements, choose **Mac · USB** on the Dashboard or History page to see the two trends separately. The Mac card averages only the paired readings when it shows a separate Mac share. Missing intervals stay blank. Older samples retain their original totals. Per-port data stays in the live display.
+The Dashboard and History charts open in **Overview**, which shows total system load including USB output. Choose **Mac · USB** to see the two trends separately. When a successful scan finds no attached USB device and no output, the Mac line follows the system reading and USB shows 0W. These samples count towards both averages. Pending, unavailable and older readings remain blank in the separate view. The original totals stay in Overview. Power delivery warnings use total demand. Per-port data stays in the live display.
 
 A reading PowerLens cannot get is shown as unknown, never as a healthy default. Battery power calculated from current and voltage is marked with `≈`.
 
