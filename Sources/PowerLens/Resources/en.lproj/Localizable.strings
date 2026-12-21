@@ -123,6 +123,7 @@
 "status.optimizedCharging.holding" = "Optimized Battery Charging is on hold";
 "status.optimizedCharging.discharging" = "Charging Delayed, Running on Battery";
 
+"decision.paused.level" = "Charging paused at %@";
 "decision.full" = "Charging to full";
 "decision.full.detail" = "macOS is charging the battery to 100%.";
 "decision.override" = "Charging to full on request";

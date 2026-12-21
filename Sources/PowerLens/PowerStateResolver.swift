@@ -13,7 +13,7 @@ enum ManagedChargingState: Equatable, Sendable {
     /// Optimized Battery Charging is engaged below a set charge limit, and
     /// macOS runs the Mac from the battery while the adapter stays connected
     /// and nearly idle.
-    case optimizedDischarging(limitPercent: Int)
+    case optimizedDischarging(limitPercent: Int?)
     /// One resolved explanation shared by the menu, dashboard and warnings.
     /// A changing time estimate is not a change in the action itself.
     case reported(ChargingDecision.State, targetPercent: Int?)
@@ -22,10 +22,16 @@ enum ManagedChargingState: Equatable, Sendable {
         switch self {
         case let .chargingToLimit(target), let .chargingBeyondLimit(target),
              let .aboveConfiguredLimit(target), let .reducingToLimit(target),
-             let .holdingAtLimit(target), let .limitConfigured(target),
-             let .optimizedDischarging(target): target
+             let .holdingAtLimit(target), let .limitConfigured(target): target
         case .optimizedCharging, .optimizedHold, .optimizedActive: nil
-        case .reported(_, let target): target
+        case .reported(_, let target), .optimizedDischarging(let target): target
+        }
+    }
+
+    var explainsChargingDecision: Bool {
+        switch self {
+        case .reported, .optimizedHold, .optimizedDischarging: true
+        default: false
         }
     }
 
@@ -557,6 +563,10 @@ extension TelemetrySnapshot {
         case .optimizedCharging:
             if isBatteryChargingForDisplay {
                 return .optimizedCharging
+            }
+            if let batteryLevel, batteryLevel >= PowerStateThresholds.optimizedChargingFloorPercent,
+               isRunningFromBatteryWithIdleAdapter, !hasClearAdapterCapacityShortfall {
+                return .optimizedDischarging(limitPercent: nil)
             }
 
             return isHoldingBatteryLevelCandidate

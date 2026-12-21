@@ -43,10 +43,12 @@ protocol PowerUISmartChargeQuerying: AnyObject {
     func manualChargeLimit() throws -> Int
     func isOptimizedChargingEngaged() throws -> Bool
     func chargingDecision() throws -> ChargingDecision?
+    func estimatedChargeCompletion() -> Date?
 }
 
 extension PowerUISmartChargeQuerying {
     func chargingDecision() throws -> ChargingDecision? { nil }
+    func estimatedChargeCompletion() -> Date? { nil }
 }
 
 protocol PowerUISmartChargeSessionCreating: AnyObject {
@@ -61,32 +63,34 @@ enum ChargingPolicyStatusResolver {
         using client: any PowerUISmartChargeQuerying,
         includeDecision: Bool = true
     ) -> ChargingPolicyObservation {
-        let policy = readPolicy(using: client)
-        guard includeDecision else { return policy }
+        var observation = readPolicy(using: client)
+        guard includeDecision else { return observation }
 
-        // The action can be available when the settings query failed, and
-        // losing this optional query must never erase a known charge limit.
+        // Read these independently. Losing a selector must not erase the
+        // manual limit or prevent a separately supported completion estimate.
         do {
-            var result = policy
-            result.decision = try client.chargingDecision()
-            return result
+            observation.decision = try client.chargingDecision()
         } catch {
-            guard policy.diagnostic.classification == .compatible else { return policy }
-            let diagnostic: SystemCompatibilityDiagnostic
-            switch error {
-            case let failure as PowerUIQueryError:
-                if case .unsupported = failure {
-                    diagnostic = failure.diagnostic(classification: .optionalCapabilityMissing)
-                } else {
-                    diagnostic = failure.diagnostic()
-                }
-            default:
-                diagnostic = queryFailureDiagnostic(
-                    for: error, component: PowerUIRuntime.decisionContract.selectorName
+            if observation.diagnostic.classification == .compatible {
+                observation = ChargingPolicyObservation(
+                    status: observation.status, diagnostic: decisionFailure(error)
                 )
             }
-            return ChargingPolicyObservation(status: policy.status, diagnostic: diagnostic)
         }
+        if observation.shouldReadCompletion {
+            observation.estimatedCompletion = client.estimatedChargeCompletion()
+        }
+        return observation
+    }
+
+    private static func decisionFailure(_ error: Error) -> SystemCompatibilityDiagnostic {
+        guard let failure = error as? PowerUIQueryError else {
+            return queryFailureDiagnostic(for: error, component: PowerUIRuntime.decisionContract.selectorName)
+        }
+        if case .unsupported = failure {
+            return failure.diagnostic(classification: .optionalCapabilityMissing)
+        }
+        return failure.diagnostic()
     }
 
     private static func readPolicy(
@@ -873,6 +877,11 @@ private final class DynamicPowerUISmartChargeClient:
     func chargingDecision() throws -> ChargingDecision? {
         guard let object else { return nil }
         return try PowerUIChargingDecisionQuery.read(from: object)
+    }
+
+    func estimatedChargeCompletion() -> Date? {
+        guard let object else { return nil }
+        return PowerUIChargingDecisionQuery.deadline(object)
     }
 
     private func throwIfNeeded(

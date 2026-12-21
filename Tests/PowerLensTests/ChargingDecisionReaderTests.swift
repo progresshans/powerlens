@@ -29,12 +29,11 @@ struct ChargingDecisionReaderTests {
         let reading = try #require(try PowerUIChargingDecisionQuery.read(from: client, utilities: StateNames.self))
         #expect(reading.state == .optimized(.paused))
         #expect(reading.optimizedLimit == nil)
-        #expect(reading.estimatedCompletion == client.completion)
+        #expect(PowerUIChargingDecisionQuery.deadline(client) == client.completion)
         client.code = 6 // deliberately maps to a different name on this OS double
         let limit = try #require(try PowerUIChargingDecisionQuery.read(from: client, utilities: StateNames.self))
         #expect(limit.state == .optimizedLimit(.discharging))
         #expect(limit.optimizedLimit == 85)
-        #expect(limit.estimatedCompletion == nil)
         #expect(client.deadlineReads == 1)
         client.code = 88
         let unknown = try #require(try PowerUIChargingDecisionQuery.read(from: client, utilities: StateNames.self))
@@ -63,7 +62,8 @@ struct ChargingDecisionReaderTests {
         let client = DecisionClient()
         client.failedDeadline = true
         let reading = try #require(try PowerUIChargingDecisionQuery.read(from: client, utilities: StateNames.self))
-        #expect(reading.estimatedCompletion == nil && reading.state == .optimized(.paused))
+        #expect(PowerUIChargingDecisionQuery.deadline(client) == nil)
+        #expect(reading.state == .optimized(.paused))
         client.code = .max
         #expect(try PowerUIChargingDecisionQuery.read(from: client, utilities: StateNames.self) == nil)
         client.code = 77
@@ -79,8 +79,8 @@ struct ChargingDecisionReaderTests {
     func invalidOrStaleHintsDoNotCreateATargetOrTime() {
         let now = Date(timeIntervalSince1970: 1_775_000_000)
         for date in [now, now.addingTimeInterval(-1), .distantFuture, Date(timeIntervalSince1970: .nan)] {
-            let d = ChargingDecision(state: .optimized(.paused), estimatedCompletion: date)
-            #expect(d.completion(after: now) == nil)
+            let sample = makeTelemetrySnapshot(timestamp: now).withChargingPolicyStatus(.optimizedCharging, estimatedCompletion: date)
+            #expect(sample.estimatedChargeCompletion == nil)
         }
         for limit in [UInt(0), 100, 101, .max] {
             #expect(ChargingDecision(state: .optimizedLimit(.paused), limit: limit).optimizedLimit == nil)
@@ -112,11 +112,32 @@ struct ChargingDecisionReaderTests {
     }
 
     @Test
+    func nameAndDeadlineAreIndependentCapabilities() {
+        let client = PolicyClient()
+        client.failDecision = true
+        let unnamed = ChargingPolicyStatusResolver.resolve(using: client)
+        #expect(unnamed.diagnostic.classification == .optionalCapabilityMissing)
+        #expect(unnamed.decision == nil && unnamed.estimatedCompletion == client.completion)
+        #expect(client.deadlineReads == 1)
+        client.engaged = false
+        let inactive = ChargingPolicyStatusResolver.resolve(using: client)
+        #expect(inactive.estimatedCompletion == nil)
+        client.failDecision = false
+        client.engaged = true
+        client.state = .notEngaged
+        #expect(ChargingPolicyStatusResolver.resolve(using: client).estimatedCompletion == nil)
+        client.state = .resuming
+        #expect(ChargingPolicyStatusResolver.resolve(using: client).estimatedCompletion == nil)
+        _ = ChargingPolicyStatusResolver.resolve(using: client, includeDecision: false)
+        #expect(client.deadlineReads == 1)
+    }
+
+    @Test
     func liveDecisionNeverReachesHistoryOrExports() async throws {
         let time = Date(timeIntervalSince1970: 1_775_000_000)
         let snapshot = makeTelemetrySnapshot(timestamp: time).withChargingPolicyStatus(
             .manualLimit(targetPercent: 90, optimizedChargingEngaged: true),
-            decision: .init(state: .optimized(.paused), estimatedCompletion: time.addingTimeInterval(3600))
+            decision: .init(state: .optimized(.paused)), estimatedCompletion: time.addingTimeInterval(3600)
         )
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -125,12 +146,13 @@ struct ChargingDecisionReaderTests {
         try await store.append(snapshot)
         let saved = try #require(try await store.loadRecent(since: time).first)
         #expect(saved.chargingDecision == nil && saved.chargingPolicyStatus == nil)
+        #expect(saved.estimatedChargeCompletion == nil)
         for format in HistoryExportFormat.allCases {
             let data = try HistoryExporter.data(for: [snapshot], format: format)
             let text = String(decoding: data, as: UTF8.self)
-            #expect(!text.contains("chargingDecision") && !text.contains("estimatedCompletion"))
+            #expect(!text.contains("chargingDecision") && !text.contains("estimatedChargeCompletion"))
         }
-        #expect(snapshot.chargingDecision != nil)
+        #expect(snapshot.chargingDecision != nil && snapshot.estimatedChargeCompletion != nil)
     }
 }
 
@@ -191,10 +213,18 @@ private final class PolicyClient: PowerUISmartChargeQuerying {
         if failLimit { throw NSError(domain: "Test", code: 1) }
         return 90
     }
-    func isOptimizedChargingEngaged() throws -> Bool { true }
+    var state: ChargingDecision.State = .optimized(.discharging)
+    var engaged = true
+    let completion = Date(timeIntervalSince1970: 1_775_003_600)
+    var deadlineReads = 0
+    func estimatedChargeCompletion() -> Date? {
+        deadlineReads += 1
+        return completion
+    }
+    func isOptimizedChargingEngaged() throws -> Bool { engaged }
     func chargingDecision() throws -> ChargingDecision? {
         calls += 1
         if failDecision { throw PowerUIQueryError.unsupported(selector: PowerUIRuntime.decisionContract.selectorName) }
-        return ChargingDecision(state: .optimized(.discharging))
+        return ChargingDecision(state: state)
     }
 }

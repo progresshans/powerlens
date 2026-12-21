@@ -19,8 +19,8 @@ struct ChargingDecisionTests {
             batteryCurrentA: -battery / 12.25, batteryPowerW: battery, batteryPowerSource: .directTelemetry,
             adapterInputPowerW: input, systemLoadW: input + battery, adapterMaxPowerW: 97
         )
-        let decision = state.map { ChargingDecision(state: $0, limit: limit, estimatedCompletion: completion) }
-        return reading.withChargingPolicyStatus(policy ?? configured, decision: decision)
+        let decision = state.map { ChargingDecision(state: $0, limit: limit) }
+        return reading.withChargingPolicyStatus(policy ?? configured, decision: decision, estimatedCompletion: completion)
     }
 
     private func settled(_ make: (Int) -> TelemetrySnapshot) -> LiveTelemetryState {
@@ -50,7 +50,8 @@ struct ChargingDecisionTests {
             #expect(presentation.notice == nil)
             #expect(live.diagnostics.allSatisfy { $0.severity == .info })
             #expect(state.managedChargingState?.targetPercent == 90)
-            #expect(presentation.status.title == L10n.text(holding ? "status.optimizedCharging.holding" : "status.optimizedCharging.discharging"))
+            let title = holding ? L10n.tr("decision.paused.level", "80%") : L10n.text("status.optimizedCharging.discharging")
+            #expect(presentation.status.title == title)
             #expect(presentation.status.subtitle.contains("90%"))
             #expect(!presentation.status.subtitle.contains("100%"))
             #expect(presentation.status.subtitle.contains(L10n.text("decision.finish")))
@@ -66,7 +67,7 @@ struct ChargingDecisionTests {
         #expect(!active.menuBar.powerWarning)
         #expect(active.presentation?.status.title == L10n.text("status.optimizedCharging.discharging"))
         let paused = settled { sample($0, .optimized(.paused), level: 80, input: 9, battery: 0) }
-        #expect(paused.presentation?.status.title == L10n.text("status.optimizedCharging.holding"))
+        #expect(paused.presentation?.status.title == L10n.tr("decision.paused.level", "80%"))
         #expect(paused.presentation?.status.subtitle.contains(L10n.text("decision.finish")) == false)
     }
 
@@ -92,6 +93,35 @@ struct ChargingDecisionTests {
         }
         let held = settled { sample($0, nil, level: 80, input: 10, battery: 0) }
         #expect(held.presentation?.status.title == L10n.text("status.optimizedCharging.holding"))
+    }
+
+    @Test
+    func aKnownOptimizedDelayCanDisplayAnEstimateWithoutTheNameSelector() throws {
+        let completion = start.addingTimeInterval(7200)
+        for discharge in [true, false] {
+            let live = settled {
+                sample($0, nil, level: 80, input: discharge ? 0.14 : 9, battery: discharge ? 6.2 : 0,
+                       completion: completion)
+            }
+            let status = try #require(live.presentation?.chargingExplanation)
+            #expect(status.subtitle.contains(L10n.text("decision.finish")))
+            #expect(status.subtitle.contains("90%"))
+            #expect(!live.menuBar.powerWarning)
+        }
+        let scheduled = settled { sample($0, nil, policy: .optimizedCharging, completion: completion) }
+        let explanation = try #require(scheduled.presentation?.chargingExplanation)
+        #expect(explanation.subtitle.contains(L10n.text("decision.finish")))
+        #expect(!explanation.subtitle.contains("%"))
+        #expect(explanation.capsuleTitle == L10n.text("capsule.connected"))
+        for missing in [nil, Double.nan, -1, 101] {
+            #expect(ChargingDecision.State.optimized(.paused).headline(level: missing) == L10n.text("status.optimizedCharging.holding"))
+        }
+
+        let unverified = settled {
+            sample($0, nil, policy: .inactive, completion: completion)
+        }
+        #expect(unverified.menuBar.powerWarning)
+        #expect(unverified.presentation?.chargingExplanation == nil)
     }
 
     @Test
@@ -139,14 +169,14 @@ struct ChargingDecisionTests {
             #expect(State(systemName: name) == state)
             #expect(State(systemName: name.replacingOccurrences(of: "Optimzed", with: "Optimized")) == state)
             guard let phase = state.phase else {
-                #expect(state.headline == nil)
+                #expect(state.headline(level: nil) == nil)
                 continue
             }
             let input = phase == .discharging ? 0.2 : 20
             let battery = phase == .charging ? -11.0 : (phase == .discharging ? 8.0 : 0)
             let live = settled { sample($0, state, input: input, battery: battery, limit: 85) }
             let presentation = try #require(live.presentation)
-            #expect(presentation.status.title == state.headline)
+            #expect(presentation.status.title == state.headline(level: 82))
             #expect(presentation.chargingExplanation == presentation.status)
             #expect(!presentation.status.subtitle.isEmpty)
             #expect(!live.menuBar.powerWarning)

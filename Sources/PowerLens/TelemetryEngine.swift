@@ -121,7 +121,8 @@ struct TelemetryCoordinator {
         return TelemetryReadResult(
             snapshot: result.snapshot.withChargingPolicyStatus(
                 chargingPolicyObservation.status,
-                decision: chargingPolicyObservation.decision
+                decision: chargingPolicyObservation.decision,
+                estimatedCompletion: chargingPolicyObservation.estimatedCompletion
             ),
             activeEngine: result.activeEngine,
             systemCompatibilityDiagnostics: [

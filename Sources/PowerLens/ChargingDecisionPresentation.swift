@@ -1,8 +1,11 @@
 import Foundation
 
 extension ChargingDecision.State {
-    var headline: String? {
-        switch self {
+    func headline(level: Double?) -> String? {
+        if case .optimized(.paused) = self, let level, (0...100).contains(level) {
+            return L10n.tr("decision.paused.level", Formatters.percent(level))
+        }
+        return switch self {
         case .undefined, .notEngaged, .primed, .unknown: nil
         case .chargingToFull: L10n.text("decision.full")
         case .userOverride: L10n.text("decision.override")
@@ -44,8 +47,7 @@ extension ChargingDecision.State {
             }
             facts.append(L10n.tr(key, Formatters.percent(Double(target))))
         }
-        if let decision = snapshot.chargingDecision, decision.state == self,
-           let completion = decision.completion(after: snapshot.timestamp) {
+        if isOptimizedDelay, let completion = snapshot.estimatedChargeCompletion {
             let when = Calendar.current.isDate(completion, inSameDayAs: snapshot.timestamp)
                 ? completion.formatted(.dateTime.locale(L10n.locale).hour().minute())
                 : completion.formatted(.dateTime.locale(L10n.locale).month().day().hour().minute())

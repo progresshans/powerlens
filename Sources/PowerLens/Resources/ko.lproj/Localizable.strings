@@ -123,6 +123,7 @@
 "status.optimizedCharging.holding" = "최적화된 충전으로 잠시 대기 중이에요";
 "status.optimizedCharging.discharging" = "충전을 미루고 배터리를 쓰고 있어요";
 
+"decision.paused.level" = "%@에서 충전을 잠시 미뤘어요";
 "decision.full" = "완전히 충전하고 있어요";
 "decision.full.detail" = "macOS가 배터리를 100%까지 채우고 있어요.";
 "decision.override" = "요청에 따라 완전히 충전하고 있어요";

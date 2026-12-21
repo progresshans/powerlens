@@ -73,4 +73,5 @@ struct ChargingPolicyObservation: Equatable, Sendable {
     let status: ObservedChargingPolicyStatus
     let diagnostic: SystemCompatibilityDiagnostic
     var decision: ChargingDecision?
+    var estimatedCompletion: Date?
 }

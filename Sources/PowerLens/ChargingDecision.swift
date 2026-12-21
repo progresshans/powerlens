@@ -63,9 +63,8 @@ struct ChargingDecision: Codable, Equatable, Sendable {
 
     let state: State
     let optimizedLimit: Int?
-    let estimatedCompletion: Date?
 
-    init(state: State, limit: UInt? = nil, estimatedCompletion: Date? = nil) {
+    init(state: State, limit: UInt? = nil) {
         self.state = state
         // The UI query may return 100 even while a different manual limit
         // applies. Only an optimized-limit state can describe this field.
@@ -74,13 +73,17 @@ struct ChargingDecision: Codable, Equatable, Sendable {
         } else {
             optimizedLimit = nil
         }
-        self.estimatedCompletion = state.isOptimizedDelay ? estimatedCompletion : nil
     }
+}
 
-    func completion(after now: Date) -> Date? {
-        guard let estimatedCompletion else { return nil }
-        // Ignore expired dates and distant scheduling sentinels.
-        let interval = estimatedCompletion.timeIntervalSince(now)
-        return interval > 0 && interval <= 7 * 86400 ? estimatedCompletion : nil
+extension ChargingPolicyObservation {
+    /// Some systems supply a deadline and the active OBC flag but cannot name
+    /// the UI decision. Only a positive independent signal permits a lookup.
+    var shouldReadCompletion: Bool {
+        if let state = decision?.state, state.isRecognized { return state.isOptimizedDelay }
+        switch status {
+        case .optimizedCharging, .manualLimit(_, true): return true
+        default: return false
+        }
     }
 }

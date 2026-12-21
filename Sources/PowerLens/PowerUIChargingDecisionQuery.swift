@@ -48,15 +48,13 @@ enum PowerUIChargingDecisionQuery {
         guard success, stateID != .max, let label = readName(stateID) else { return nil }
 
         let state = ChargingDecision.State(systemName: label)
-        return ChargingDecision(
-            state: state, limit: limit,
-            estimatedCompletion: state.isOptimizedDelay ? deadline(client, on: clientClass) : nil
-        )
+        return ChargingDecision(state: state, limit: limit)
     }
 
     /// This is a best-effort completion estimate, never a resumption time.
     /// A missing or incompatible estimate does not invalidate the decision.
-    private static func deadline(_ client: NSObject, on clientClass: AnyClass) -> Date? {
+    static func deadline(_ client: NSObject) -> Date? {
+        guard let clientClass = object_getClass(client) else { return nil }
         let contract = PowerUIRuntime.deadlineContract
         guard let method = try? ObjectiveCMethodInspector.queryMethod(on: clientClass, contract: contract)
         else { return nil }

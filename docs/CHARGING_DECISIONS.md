@@ -41,6 +41,8 @@ PowerUI spells `Optimzed` this way on the observed OS. PowerLens accepts the cor
 - If an action read fails, the last decision can bridge up to 15 seconds from the first failure under the same policy. A different limit, a disconnect, a long gap or a fresh answer invalidates the previous decision. Unrecognized names and `Undefined` fall back to independent evidence, never to a guessed number or a substring match.
 - Without the new interface the app still checks the configured limit, the optimized charging flag and physical measurements. A limit alone cannot explain discharging below that limit. PowerUI observations are live only and are excluded from saved history and exports.
 
+The macOS 26.7.3 CI images exposed the decision and deadline methods but lacked the state-name method. The macOS 27.0.1 CI image exposed all three. These are static checks on virtual machines. When names are unavailable, PowerLens avoids guessing the numeric mapping. If PowerUI independently confirms optimized charging and the measured flow supports a delay, a valid completion estimate can still be displayed. The clock badge is reserved for a directly reported optimized delay.
+
 ## Alerts and checks
 
 A confirmed shortfall updates the app immediately. A second power banner requires 30 minutes without a confirmed shortfall in the running app. This covers both a continuous shortfall and one that briefly disappears as sensors update. Temperature and battery health alerts keep separate timers. An increase from a warm battery to a hot one is delivered immediately. No notification history is written by PowerLens.
