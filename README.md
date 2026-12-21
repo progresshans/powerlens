@@ -66,7 +66,9 @@ PowerLens watches the power flow over time instead of reacting to every sample:
 | Not enough power coming in | The Mac keeps using more than comes in, and the battery covers the difference. PowerLens reports what it measures and does not guess whether the charger, cable, or dock is the cause. |
 | Running on battery | Shows the time left and what the Mac is using right now. |
 
-Charge limits and Optimized Battery Charging get their own statuses. You can also turn on notifications for when not enough power is coming in or the battery gets hot.
+When macOS reports why charging is paused, the popover and Dashboard explain the delay and show a completion estimate if available. You can see the selected charge limit separately from the current action, including when macOS deliberately uses the battery while plugged in. See [how PowerLens interprets charging decisions](docs/CHARGING_DECISIONS.md).
+
+Notifications are optional. PowerLens shows a power warning in the app while a shortfall lasts. It sends one banner and waits for 30 minutes without a confirmed shortfall before sending another. Battery temperature alerts are independent.
 
 ### Settings
 
