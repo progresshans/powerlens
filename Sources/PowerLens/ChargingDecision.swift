@@ -41,6 +41,10 @@ struct ChargingDecision: Codable, Equatable, Sendable {
             }
         }
 
+        /// An unfamiliar answer is not an explicit "not engaged". Drop any
+        /// cached decision and let independent settings and flow evidence speak.
+        var isRecognized: Bool { self != .unknown && self != .undefined }
+
         var phase: Phase? {
             switch self {
             case .undefined, .notEngaged, .primed, .unknown: nil
@@ -49,7 +53,7 @@ struct ChargingDecision: Codable, Equatable, Sendable {
             }
         }
 
-        var usesCompletionEstimate: Bool {
+        var isOptimizedDelay: Bool {
             switch self {
             case .optimized(.paused), .optimized(.discharging), .optimized(.cloaking): true
             default: false
@@ -70,7 +74,7 @@ struct ChargingDecision: Codable, Equatable, Sendable {
         } else {
             optimizedLimit = nil
         }
-        self.estimatedCompletion = state.usesCompletionEstimate ? estimatedCompletion : nil
+        self.estimatedCompletion = state.isOptimizedDelay ? estimatedCompletion : nil
     }
 
     func completion(after now: Date) -> Date? {

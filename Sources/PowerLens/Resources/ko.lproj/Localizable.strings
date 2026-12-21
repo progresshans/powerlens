@@ -120,8 +120,30 @@
 "status.manualLimit.holding" = "설정한 %@에서 충전을 멈췄어요";
 "status.manualLimit.active" = "충전 한도 %@";
 "status.optimizedCharging.active" = "최적화된 충전을 쓰고 있어요";
-"status.optimizedCharging.holding" = "배터리를 아끼려고 충전을 잠시 미뤘어요";
+"status.optimizedCharging.holding" = "최적화된 충전으로 잠시 대기 중이에요";
 "status.optimizedCharging.discharging" = "충전을 미루고 배터리를 쓰고 있어요";
+
+"decision.full" = "완전히 충전하고 있어요";
+"decision.full.detail" = "macOS가 배터리를 100%까지 채우고 있어요.";
+"decision.override" = "요청에 따라 완전히 충전하고 있어요";
+"decision.override.detail" = "‘지금 완전히 충전’ 요청으로 평소 충전 일정을 잠시 건너뛰어요.";
+"decision.resumed" = "충전을 다시 시작했어요";
+"decision.resumed.detail" = "macOS가 충전 대기를 마치고 배터리를 다시 채우고 있어요.";
+"decision.gauging" = "잔량을 확인하려고 충전하고 있어요";
+"decision.gauging.detail" = "macOS가 배터리 잔량을 더 정확히 추정하기 위해 충전해요.";
+"decision.optimized.charging" = "최적화된 일정에 맞춰 충전하고 있어요";
+"decision.optimized.detail" = "배터리를 보호하려고 평소 사용 시간에 맞춰 충전해요.";
+"decision.limit.charging" = "충전 한도까지 채우고 있어요";
+"decision.limit.paused" = "충전 한도에 따라 잠시 멈췄어요";
+"decision.limit.reducing" = "한도에 맞추려고 배터리를 쓰고 있어요";
+"decision.managing" = "macOS가 충전을 조절하고 있어요";
+"decision.optimizedLimit.detail" = "macOS가 배터리 보호를 위해 충전 한도를 조절해요.";
+"decision.manual.detail" = "설정한 충전 한도가 적용 중이에요.";
+"decision.optimizedLimit.target" = "최적화 한도 %@";
+"decision.configured.target" = "설정 한도 %@";
+"decision.badge" = "최적화 충전";
+"tile.capacity" = "최대 용량";
+"decision.finish" = "완료 예상";
 
 "status.subheadline.deficit" = "전체 사용 전력이 입력보다 %@ 높아요";
 "status.subheadline.powerLimited" = "지금은 쓰는 만큼 전력이 들어오지 않아요";
@@ -144,7 +166,7 @@
 "status.subheadline.optimizedCharging.active" = "macOS가 충전 일정을 알아서 맞추고 있어요";
 "status.subheadline.optimizedCharging.holding" = "평소 쓰는 시간에 맞춰 macOS가 마저 채워요";
 "status.subheadline.optimizedCharging.activeFlowUnknown" = "최적화된 충전이 켜져 있어요. 전력 흐름은 PowerLens가 따로 보고 있어요";
-"status.subheadline.optimizedCharging.discharging" = "최적화된 충전이 일부러 하는 일이에요. 평소 쓰는 시간에 맞춰 %@까지 다시 채워요";
+"status.subheadline.optimizedCharging.discharging" = "최적화된 충전이 평소 사용 시간에 맞춰 %@까지 다시 채워요.";
 "status.subheadline.manualLimit.transientAssist" = "충전 한도가 켜진 동안 배터리가 잠깐 힘을 보태고 있어요";
 "status.subheadline.optimizedCharging.transientAssist" = "최적화된 충전 중에 배터리가 잠깐 힘을 보태고 있어요";
 
@@ -461,7 +483,7 @@
 "battery.temperature.caption" = "%@ · %@를 넘으면 충전이 느려질 수 있어요";
 "battery.capacity.serviceMark" = "80% 아래로 내려가면 교체를 권해요";
 "battery.charging.title" = "충전 방식";
-"battery.charging.limitCaption" = "macOS 설정에 따라 %@까지만 채워요";
+"battery.charging.limitCaption" = "macOS에 설정한 충전 한도는 %@예요";
 "battery.charging.optimized" = "최적화";
 "battery.charging.optimizedCaption" = "평소 쓰는 시간에 맞춰 macOS가 마저 채워요";
 "battery.charging.default" = "기본";

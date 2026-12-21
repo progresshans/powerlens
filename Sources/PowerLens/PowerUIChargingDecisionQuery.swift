@@ -13,6 +13,15 @@ enum PowerUIChargingDecisionQuery {
         AnyObject, Selector, AutoreleasingUnsafeMutablePointer<NSError?>?
     ) -> Unmanaged<AnyObject>?
 
+    static func stateNameReader(on utilities: AnyClass) throws -> (UInt) -> String? {
+        let contract = PowerUIRuntime.stateNameContract
+        let method = try ObjectiveCMethodInspector.queryMethod(on: utilities, contract: contract)
+        let lookup = unsafeBitCast(method_getImplementation(method), to: NameQuery.self)
+        return { code in
+            lookup(utilities, contract.selector, code)?.takeUnretainedValue() as? String
+        }
+    }
+
     static func read(
         from client: NSObject,
         utilities: AnyClass? = NSClassFromString(PowerUIRuntime.utilityClassName)
@@ -27,9 +36,8 @@ enum PowerUIChargingDecisionQuery {
         }
 
         let readState = try ObjectiveCMethodInspector.queryMethod(on: clientClass, contract: query)
-        let readName = try ObjectiveCMethodInspector.queryMethod(on: utilities, contract: name)
+        let readName = try stateNameReader(on: utilities)
         let getState = unsafeBitCast(method_getImplementation(readState), to: DecisionQuery.self)
-        let getName = unsafeBitCast(method_getImplementation(readName), to: NameQuery.self)
 
         var stateID = UInt.max
         var limit = UInt.max
@@ -37,14 +45,12 @@ enum PowerUIChargingDecisionQuery {
         var error: NSError?
         let success = getState(client, query.selector, &stateID, &limit, &overrideAllowed, &error)
         if let error { throw PowerUIQueryError.operationFailed(selector: query.selectorName, error) }
-        guard success, stateID != .max,
-              let label = getName(utilities, name.selector, stateID)?.takeUnretainedValue() as? String
-        else { return nil }
+        guard success, stateID != .max, let label = readName(stateID) else { return nil }
 
         let state = ChargingDecision.State(systemName: label)
         return ChargingDecision(
             state: state, limit: limit,
-            estimatedCompletion: state.usesCompletionEstimate ? deadline(client, on: clientClass) : nil
+            estimatedCompletion: state.isOptimizedDelay ? deadline(client, on: clientClass) : nil
         )
     }
 

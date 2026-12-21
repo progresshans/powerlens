@@ -89,6 +89,8 @@ struct PowerStateTracker: Sendable {
     /// first lost, by either kind of read failure.
     private var optimizedChargingUnknownSince: Date?
     private var policyIdentity: PolicyIdentity?
+    private var lastDecision: ChargingDecision?
+    private var decisionMissingSince: Date?
     private var stableManagedState: ManagedChargingState?
     private var managedCandidate: ManagedChargingState?
     private var managedCandidateSince: Date?
@@ -109,6 +111,8 @@ struct PowerStateTracker: Sendable {
     mutating func reset() {
         lastTimestamp = nil
         lastAvailablePolicy = nil
+        lastDecision = nil
+        decisionMissingSince = nil
         unavailableSince = nil
         optimizedChargingUnknownSince = nil
         policyIdentity = nil
@@ -151,7 +155,8 @@ struct PowerStateTracker: Sendable {
             at: timestamp
         )
 
-        let policySnapshot = snapshot.withChargingPolicyStatus(effectivePolicy)
+        let decision = effectiveDecision(snapshot.chargingDecision, at: timestamp)
+        let policySnapshot = snapshot.withChargingPolicyStatus(effectivePolicy, decision: decision)
         let flow = policySnapshot.batteryFlowEvidence
         let instantaneousManagedState =
             policySnapshot.managedChargingState
@@ -159,11 +164,19 @@ struct PowerStateTracker: Sendable {
         // Stabilize the policy explanation before evaluating delivery. This
         // keeps `updateDeliveryState` as the single owner of delivery-state
         // transitions, including both confirmation and recovery hysteresis.
-        updateManagedState(
-            candidate: instantaneousManagedState,
-            effectivePolicy: effectivePolicy,
-            at: timestamp
-        )
+        if decision != nil {
+            // A direct report is already a decision, not a candidate inferred
+            // from a run of samples. Stop using it as soon as macOS changes it.
+            stableManagedState = instantaneousManagedState
+            clearManagedCandidate()
+        } else {
+            if case .reported = stableManagedState { stableManagedState = nil }
+            updateManagedState(
+                candidate: instantaneousManagedState,
+                effectivePolicy: effectivePolicy,
+                at: timestamp
+            )
+        }
         let managedDischargeContext = isManagedDischargeContext(
             snapshot: policySnapshot,
             instantaneousState: instantaneousManagedState
@@ -191,7 +204,7 @@ struct PowerStateTracker: Sendable {
         return ResolvedPowerState(
             batteryFlowEvidence: flow,
             managedChargingState: stableManagedState
-                ?? fallbackManagedState(for: effectivePolicy),
+                ?? (decision == nil ? fallbackManagedState(for: effectivePolicy) : nil),
             powerDeliveryState: deliveryState,
             externalPowerState: externalPowerState,
             confirmedShortfall: confirmedShortfall
@@ -298,6 +311,27 @@ struct PowerStateTracker: Sendable {
         )
     }
 
+    /// Only a failed read can borrow the previous answer. A new name, even
+    /// one we do not understand, always replaces it immediately.
+    private mutating func effectiveDecision(
+        _ decision: ChargingDecision?, at timestamp: Date
+    ) -> ChargingDecision? {
+        if let decision {
+            lastDecision = decision.state.isRecognized ? decision : nil
+            decisionMissingSince = nil
+            return lastDecision
+        }
+        guard let previous = lastDecision else { return nil }
+        let since = decisionMissingSince ?? timestamp
+        decisionMissingSince = since
+        guard elapsed(from: since, to: timestamp) <= configuration.unavailablePolicyGrace else {
+            lastDecision = nil
+            decisionMissingSince = nil
+            return nil
+        }
+        return previous
+    }
+
     private mutating func updatePolicyIdentity(
         for policy: ObservedChargingPolicyStatus?,
         at timestamp: Date
@@ -308,6 +342,8 @@ struct PowerStateTracker: Sendable {
         }
 
         policyIdentity = newIdentity
+        lastDecision = nil
+        decisionMissingSince = nil
         stableManagedState = nil
         clearManagedCandidate()
         physicalHoldSince = nil
@@ -547,6 +583,8 @@ struct PowerStateTracker: Sendable {
         }
 
         switch candidate {
+        case .reported:
+            return 0
         case .holdingAtLimit, .optimizedHold:
             return configuration.holdConfirmation
         case .reducingToLimit, .optimizedDischarging:
@@ -625,6 +663,8 @@ struct PowerStateTracker: Sendable {
     }
 
     private mutating func resetTemporalEvidence() {
+        lastDecision = nil
+        decisionMissingSince = nil
         stableManagedState = nil
         clearManagedCandidate()
         physicalHoldSince = nil

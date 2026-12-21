@@ -1,0 +1,211 @@
+import Foundation
+import Testing
+@testable import PowerLens
+
+@MainActor
+struct ChargingDecisionTests {
+    private let start = Date(timeIntervalSince1970: 1_775_000_000)
+    private let configured = ObservedChargingPolicyStatus.manualLimit(targetPercent: 90, optimizedChargingEngaged: true)
+
+    private func sample(
+        _ seconds: Int, _ state: ChargingDecision.State?,
+        policy: ObservedChargingPolicyStatus? = nil,
+        level: Double = 82, input: Double = 0.14, battery: Double = 6.2, limit: UInt = 100,
+        completion: Date? = nil, connected: Bool = true
+    ) -> TelemetrySnapshot {
+        let reading = makeTelemetrySnapshot(
+            timestamp: start.addingTimeInterval(Double(seconds)), batteryLevel: level,
+            powerSource: connected ? .ac : .battery, isCharging: battery < 0, externalConnected: connected,
+            batteryCurrentA: -battery / 12.25, batteryPowerW: battery, batteryPowerSource: .directTelemetry,
+            adapterInputPowerW: input, systemLoadW: input + battery, adapterMaxPowerW: 97
+        )
+        let decision = state.map { ChargingDecision(state: $0, limit: limit, estimatedCompletion: completion) }
+        return reading.withChargingPolicyStatus(policy ?? configured, decision: decision)
+    }
+
+    private func settled(_ make: (Int) -> TelemetrySnapshot) -> LiveTelemetryState {
+        var tracker = PowerStateTracker()
+        var live = LiveTelemetryState()
+        for seconds in stride(from: 0, through: 60, by: 10) {
+            let s = make(seconds)
+            live.accept(.init(snapshot: s, activeEngine: .livePrecision), resolvedState: tracker.resolve(s), attemptedAt: s.timestamp)
+        }
+        return live
+    }
+
+    @Test
+    func deliberateDischargeThenPauseExplainsWhyTheBatteryIsBelowTheSetting() throws {
+        var tracker = PowerStateTracker()
+        var live = LiveTelemetryState()
+        let deadline = start.addingTimeInterval(7200)
+        for i in 0...14 {
+            let holding = i >= 7
+            let s = sample(i * 10, .optimized(holding ? .paused : .discharging),
+                           level: holding ? 80 : 82, input: holding ? 9 : 0.14,
+                           battery: holding ? 0 : 6.2, completion: deadline)
+            let state = tracker.resolve(s)
+            live.accept(.init(snapshot: s, activeEngine: .livePrecision), resolvedState: state, attemptedAt: s.timestamp)
+            let presentation = try #require(live.presentation)
+            #expect(!live.menuBar.powerWarning)
+            #expect(presentation.notice == nil)
+            #expect(live.diagnostics.allSatisfy { $0.severity == .info })
+            #expect(state.managedChargingState?.targetPercent == 90)
+            #expect(presentation.status.title == L10n.text(holding ? "status.optimizedCharging.holding" : "status.optimizedCharging.discharging"))
+            #expect(presentation.status.subtitle.contains("90%"))
+            #expect(!presentation.status.subtitle.contains("100%"))
+            #expect(presentation.status.subtitle.contains(L10n.text("decision.finish")))
+            #expect(presentation.readings == PowerFlowReadings(snapshot: s.withChargingPolicyStatus(nil)))
+            #expect(live.diagnostics.first?.title == presentation.status.title)
+            #expect(live.diagnostics.first?.message == presentation.status.subtitle)
+        }
+    }
+
+    @Test
+    func explicitDecisionWorksBeyondTheOldHeuristicAndWithoutAReadableLimit() {
+        let active = settled { sample($0, .optimized(.discharging), policy: .unavailable, level: 78, input: 1.2) }
+        #expect(!active.menuBar.powerWarning)
+        #expect(active.presentation?.status.title == L10n.text("status.optimizedCharging.discharging"))
+        let paused = settled { sample($0, .optimized(.paused), level: 80, input: 9, battery: 0) }
+        #expect(paused.presentation?.status.title == L10n.text("status.optimizedCharging.holding"))
+        #expect(paused.presentation?.status.subtitle.contains(L10n.text("decision.finish")) == false)
+    }
+
+    @Test
+    func explicitInactivityOverridesAStaleFlag() {
+        for state in [ChargingDecision.State.notEngaged, .primed] {
+            let live = settled { sample($0, state) }
+            #expect(live.menuBar.powerWarning)
+            #expect(live.diagnostics.contains { $0.kind == .powerDeliveryShortfall })
+        }
+    }
+
+    @Test
+    func missingOrNewNamesRequireIndependentEvidence() {
+        for state in [ChargingDecision.State.unknown, .undefined, nil] {
+            let optimized = settled { sample($0, state) }
+            #expect(!optimized.menuBar.powerWarning)
+            #expect(optimized.resolvedState?.managedChargingState == .optimizedDischarging(limitPercent: 90))
+            let unexplained = settled { sample($0, state, policy: .manualLimit(targetPercent: 90)) }
+            #expect(unexplained.menuBar.powerWarning)
+            let realDeficit = settled { sample($0, state, input: 96, battery: 9) }
+            #expect(realDeficit.menuBar.powerWarning)
+        }
+        let held = settled { sample($0, nil, level: 80, input: 10, battery: 0) }
+        #expect(held.presentation?.status.title == L10n.text("status.optimizedCharging.holding"))
+    }
+
+    @Test
+    func aRealDeficitStillWinsAndDisconnectedSamplesDropTheAction() {
+        for state in [ChargingDecision.State.optimized(.discharging), .optimized(.paused), .manualLimit(.discharging),
+                      .optimizedLimit(.discharging), .optimized(.cloaking), .userOverride, .gauging] {
+            let deficit = settled { sample($0, state, input: 95, battery: 13) }
+            #expect(deficit.menuBar.powerWarning)
+            #expect(deficit.presentation?.status.title == L10n.text("status.title.shortfall"))
+            let disconnected = sample(0, state, connected: false)
+            #expect(disconnected.chargingDecision == nil)
+            #expect(disconnected.managedChargingState == nil)
+        }
+    }
+
+    @Test
+    func anExplicitEndRearmsPhysicalEvidenceEvenIfTheOldFlagIsStale() {
+        var tracker = PowerStateTracker()
+        for i in 0...7 {
+            let s = sample(i * 10, i < 4 ? .optimized(.discharging) : .notEngaged)
+            let resolved = tracker.resolve(s)
+            if i < 4 { #expect(resolved.powerDeliveryState == .normal) }
+            if i >= 6 { #expect(resolved.powerDeliveryState == .sustainedShortfall) }
+        }
+    }
+
+    @Test
+    func everyObservedStateHasAnExplicitInterpretation() throws {
+        typealias State = ChargingDecision.State
+        let cases: [(String, State)] = [
+            ("Undefined", .undefined), ("NotEngaged", .notEngaged),
+            ("ChargingToFull", .chargingToFull), ("ChargingToFullDueToUserOverride", .userOverride),
+            ("ChargingToFullAfterEngagement", .resuming),
+            ("ChargingToOBC", .optimized(.charging)), ("PausedForOBC", .optimized(.paused)),
+            ("CloakingForOBC", .optimized(.cloaking)), ("DischargingToOBC", .optimized(.discharging)),
+            ("ChargingToOptimzedLimit", .optimizedLimit(.charging)),
+            ("PausedForOptimzedLimit", .optimizedLimit(.paused)),
+            ("CloakingForOptimzedLimit", .optimizedLimit(.cloaking)),
+            ("DischargingToOptimzedLimit", .optimizedLimit(.discharging)),
+            ("ChargingToMCL", .manualLimit(.charging)), ("PausedForMCL", .manualLimit(.paused)),
+            ("CloakingForMCL", .manualLimit(.cloaking)), ("DischargingToMCL", .manualLimit(.discharging)),
+            ("NotEngagedButPrimedForChargeLimit", .primed), ("ChargingUpForGauging", .gauging),
+        ]
+        for (name, state) in cases {
+            #expect(State(systemName: name) == state)
+            #expect(State(systemName: name.replacingOccurrences(of: "Optimzed", with: "Optimized")) == state)
+            guard let phase = state.phase else {
+                #expect(state.headline == nil)
+                continue
+            }
+            let input = phase == .discharging ? 0.2 : 20
+            let battery = phase == .charging ? -11.0 : (phase == .discharging ? 8.0 : 0)
+            let live = settled { sample($0, state, input: input, battery: battery, limit: 85) }
+            let presentation = try #require(live.presentation)
+            #expect(presentation.status.title == state.headline)
+            #expect(presentation.chargingExplanation == presentation.status)
+            #expect(!presentation.status.subtitle.isEmpty)
+            #expect(!live.menuBar.powerWarning)
+            #expect(!presentation.status.subtitle.contains("100%") || state == .chargingToFull)
+            if case .optimizedLimit = state {
+                #expect(presentation.status.subtitle.contains("85%"))
+                #expect(!presentation.status.subtitle.contains("90%"))
+            } else {
+                #expect(presentation.status.subtitle.contains("90%"))
+            }
+        }
+        for name in ["", "Unknown(19)", "PausedForOBCTomorrow", "DischargingToUnconfirmed"] {
+            #expect(State(systemName: name) == .unknown)
+        }
+    }
+
+    @Test
+    func decisionGraceExpiresAndNeverCrossesLimitsGapsOrDisconnects() {
+        let old = ObservedChargingPolicyStatus.manualLimit(targetPercent: 90)
+        var t = PowerStateTracker()
+        let first = t.resolve(sample(0, .optimized(.discharging), policy: old))
+        let expected = first.managedChargingState
+        #expect(expected?.isManagedDischarge == true)
+        #expect(t.resolve(sample(10, nil, policy: old)).managedChargingState == expected)
+        #expect(t.resolve(sample(25, nil, policy: old)).managedChargingState == expected)
+        #expect(t.resolve(sample(26, nil, policy: old)).managedChargingState != expected)
+        _ = t.resolve(sample(30, .optimized(.discharging), policy: old))
+        #expect(t.resolve(sample(33, nil, policy: .manualLimit(targetPercent: 88))).managedChargingState != expected)
+        _ = t.resolve(sample(36, .optimized(.discharging), policy: old))
+        _ = t.resolve(sample(40, nil, policy: old, connected: false))
+        #expect(t.resolve(sample(42, nil, policy: old)).managedChargingState != expected)
+        _ = t.resolve(sample(45, .optimized(.discharging), policy: old))
+        #expect(t.resolve(sample(75, nil, policy: old)).managedChargingState != expected)
+    }
+
+    @Test
+    func contradictoryReadingsCannotClaimAManagedDischargeOrAnOverride() {
+        let charging = settled { sample($0, .optimized(.discharging), input: 30, battery: -10) }
+        #expect(charging.presentation?.chargingExplanation == nil)
+        #expect(charging.resolvedState?.externalPowerState == .charging)
+        for state in [ChargingDecision.State.optimized(.cloaking), .optimized(.paused), .userOverride] {
+            let assist = settled { sample($0, state, input: 25, battery: 13) }
+            #expect(assist.menuBar.powerWarning)
+            #expect(assist.presentation?.chargingExplanation == nil)
+        }
+    }
+
+    @Test
+    func completionCannotCarryAcrossAnActionChange() throws {
+        let paused = sample(0, .optimized(.paused), input: 8, battery: 0, completion: start.addingTimeInterval(7200))
+        let resumed = sample(10, .resuming, input: 24, battery: -10)
+        var tracker = PowerStateTracker()
+        let first = tracker.resolve(paused)
+        #expect(paused.statusSubheadline(resolvedState: first).contains(L10n.text("decision.finish")))
+        let next = tracker.resolve(resumed)
+        #expect(resumed.statusHeadline(resolvedState: next) == L10n.text("decision.resumed"))
+        #expect(!resumed.statusSubheadline(resolvedState: next).contains(L10n.text("decision.finish")))
+        let missing = sample(20, .optimized(.paused), input: 9, battery: 0, completion: start)
+        let latest = tracker.resolve(missing)
+        #expect(!missing.statusSubheadline(resolvedState: latest).contains(L10n.text("decision.finish")))
+    }
+}

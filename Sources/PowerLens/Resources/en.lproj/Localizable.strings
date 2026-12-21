@@ -120,8 +120,30 @@
 "status.manualLimit.holding" = "Holding at the %@ Charge Limit";
 "status.manualLimit.active" = "%@ Charge Limit Set";
 "status.optimizedCharging.active" = "Optimized Battery Charging Active";
-"status.optimizedCharging.holding" = "Charging Paused by Optimized Battery Charging";
+"status.optimizedCharging.holding" = "Optimized Battery Charging is on hold";
 "status.optimizedCharging.discharging" = "Charging Delayed, Running on Battery";
+
+"decision.full" = "Charging to full";
+"decision.full.detail" = "macOS is charging the battery to 100%.";
+"decision.override" = "Charging to full on request";
+"decision.override.detail" = "Charge to Full Now temporarily overrides the usual schedule.";
+"decision.resumed" = "Charging has resumed";
+"decision.resumed.detail" = "macOS has ended the delay and resumed charging.";
+"decision.gauging" = "Charging to check battery level";
+"decision.gauging.detail" = "macOS is charging the battery to improve its charge estimate.";
+"decision.optimized.charging" = "Charging on the optimized schedule";
+"decision.optimized.detail" = "macOS uses your routine to reduce time at full charge.";
+"decision.limit.charging" = "Charging toward the limit";
+"decision.limit.paused" = "Charging paused at the limit";
+"decision.limit.reducing" = "Using battery power to reach the limit";
+"decision.managing" = "macOS is managing charging";
+"decision.optimizedLimit.detail" = "macOS is applying an optimized charge limit.";
+"decision.manual.detail" = "Your selected charge limit is in effect.";
+"decision.optimizedLimit.target" = "Optimized limit %@";
+"decision.configured.target" = "Charge limit %@";
+"decision.badge" = "Optimized Charging";
+"tile.capacity" = "Max Capacity";
+"decision.finish" = "Estimated finish";
 
 "status.subheadline.deficit" = "Total power use exceeds input by about %@.";
 "status.subheadline.powerLimited" = "Incoming power is below total demand.";
@@ -144,7 +166,7 @@
 "status.subheadline.optimizedCharging.active" = "macOS is managing the charging schedule while the battery continues to charge.";
 "status.subheadline.optimizedCharging.holding" = "macOS is temporarily holding charging to reduce time spent fully charged.";
 "status.subheadline.optimizedCharging.activeFlowUnknown" = "Optimized Battery Charging is active. PowerLens evaluates the current power flow separately.";
-"status.subheadline.optimizedCharging.discharging" = "Optimized Battery Charging does this on purpose. macOS charges to %@ again around when you usually need it.";
+"status.subheadline.optimizedCharging.discharging" = "macOS plans to recharge to %@ around your usual unplug time.";
 "status.subheadline.manualLimit.transientAssist" = "The battery is briefly helping while the charge limit remains active.";
 "status.subheadline.optimizedCharging.transientAssist" = "The battery is briefly helping while Optimized Battery Charging remains active.";
 
@@ -461,7 +483,7 @@
 "battery.temperature.caption" = "%@ · Charging may slow above %@";
 "battery.capacity.serviceMark" = "Service is recommended below 80%";
 "battery.charging.title" = "Charging";
-"battery.charging.limitCaption" = "macOS charges only up to %@";
+"battery.charging.limitCaption" = "Your macOS charge limit is %@";
 "battery.charging.optimized" = "Optimized";
 "battery.charging.optimizedCaption" = "macOS finishes charging around when you usually need it";
 "battery.charging.default" = "Default";

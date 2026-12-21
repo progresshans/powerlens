@@ -1,8 +1,28 @@
+import Darwin
 import Foundation
 import Testing
 @testable import PowerLens
 
 struct ChargingDecisionReaderTests {
+    /// A bounded compatibility check on the CI host. No battery or user
+    /// session is needed for the formatter. The app only asks for the one
+    /// state returned by PowerUI, never this range.
+    @Test
+    func hostChargingNamesHaveReviewedMappingsWhenAvailable() throws {
+        guard let framework = dlopen(PowerUIRuntime.frameworkPath, RTLD_LAZY | RTLD_LOCAL) else { return }
+        defer { dlclose(framework) }
+        guard let utility = NSClassFromString(PowerUIRuntime.utilityClassName),
+              case .compatible = ObjectiveCMethodInspector.inspect(
+                  on: utility, contract: PowerUIRuntime.stateNameContract
+              ) else { return }
+        let name = try PowerUIChargingDecisionQuery.stateNameReader(on: utility)
+        for raw: UInt in 0...255 {
+            guard let value = name(raw), !value.isEmpty, value != "Unknown",
+                  value != "Unknown(\(raw))" else { continue }
+            #expect(ChargingDecision.State(systemName: value) != .unknown, "Review the PowerUI name for code \(raw)")
+        }
+    }
+
     @Test
     func looksUpTheNameInsteadOfAssumingANumber() throws {
         let client = DecisionClient()

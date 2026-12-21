@@ -14,6 +14,9 @@ enum ManagedChargingState: Equatable, Sendable {
     /// macOS runs the Mac from the battery while the adapter stays connected
     /// and nearly idle.
     case optimizedDischarging(limitPercent: Int)
+    /// One resolved explanation shared by the menu, dashboard and warnings.
+    /// A changing time estimate is not a change in the action itself.
+    case reported(ChargingDecision.State, targetPercent: Int?)
 
     var targetPercent: Int? {
         switch self {
@@ -22,11 +25,13 @@ enum ManagedChargingState: Equatable, Sendable {
              let .holdingAtLimit(target), let .limitConfigured(target),
              let .optimizedDischarging(target): target
         case .optimizedCharging, .optimizedHold, .optimizedActive: nil
+        case .reported(_, let target): target
         }
     }
 
     var suppressesPowerDeliveryWarnings: Bool {
         switch self {
+        case .reported(let state, _): state.phase == .discharging || state.phase == .paused
         case .reducingToLimit, .holdingAtLimit, .optimizedHold,
              .optimizedActive, .optimizedDischarging:
             true
@@ -38,6 +43,7 @@ enum ManagedChargingState: Equatable, Sendable {
 
     var isHolding: Bool {
         switch self {
+        case .reported(let state, _): state.phase == .paused
         case .holdingAtLimit, .optimizedHold:
             true
         case .chargingToLimit, .chargingBeyondLimit,
@@ -49,6 +55,7 @@ enum ManagedChargingState: Equatable, Sendable {
 
     var isAboveSelectedLimit: Bool {
         switch self {
+        case .reported: false
         case .chargingBeyondLimit, .aboveConfiguredLimit:
             true
         case .chargingToLimit, .reducingToLimit, .holdingAtLimit,
@@ -62,6 +69,7 @@ enum ManagedChargingState: Equatable, Sendable {
     /// supplying the Mac is not evidence of a delivery problem.
     var isManagedDischarge: Bool {
         switch self {
+        case .reported(let state, _): state.phase == .discharging
         case .reducingToLimit, .optimizedDischarging:
             true
         case .chargingToLimit, .chargingBeyondLimit,
@@ -456,10 +464,11 @@ extension TelemetrySnapshot {
     /// physical power flow. Neutral policy states remain distinct from states
     /// that the policy can causally explain.
     var managedChargingState: ManagedChargingState? {
-        guard externalConnected, let chargingPolicyStatus else {
-            return nil
+        guard externalConnected else { return nil }
+        if let decision = chargingDecision, decision.state.isRecognized {
+            return reportedChargingState(decision)
         }
-
+        guard let chargingPolicyStatus else { return nil }
         switch chargingPolicyStatus {
         case let .manualLimit(targetPercent, optimizedChargingEngaged):
             guard (1...100).contains(targetPercent) else {
@@ -530,6 +539,14 @@ extension TelemetrySnapshot {
                 return .holdingAtLimit(targetPercent: targetPercent)
             }
 
+            // Older systems may expose the active flag without the action.
+            // Keep the selected limit distinct from an earlier optimized hold.
+            if optimizedChargingEngaged == true, isHoldingBatteryLevelCandidate,
+               let batteryLevel, batteryLevel >= PowerStateThresholds.optimizedChargingFloorPercent,
+               batteryLevel < Double(targetPercent) {
+                return .optimizedHold
+            }
+
             if isAboveSelectedLimit {
                 return .aboveConfiguredLimit(
                     targetPercent: targetPercent
@@ -548,6 +565,32 @@ extension TelemetrySnapshot {
         case .inactive, .unavailable:
             return nil
         }
+    }
+
+    /// Action names describe OS intent, not electrical measurements. An
+    /// explicit action supersedes the old percentage and idle-input heuristic.
+    /// A contradictory flow or a saturated supply keeps ordinary diagnostics.
+    private func reportedChargingState(_ decision: ChargingDecision) -> ManagedChargingState? {
+        let limit = chargingPolicyStatus?.targetPercent.flatMap { (1...100).contains($0) ? $0 : nil }
+        let neutral = limit.map { ManagedChargingState.limitConfigured(targetPercent: $0) }
+        guard let phase = decision.state.phase, !hasClearAdapterCapacityShortfall,
+              batteryFlowEvidence != .conflicted else { return neutral }
+        switch phase {
+        case .charging:
+            guard isBatteryChargingForDisplay else { return neutral }
+        case .paused, .cloaking:
+            // Cloaking has no documented physical direction. Never let it
+            // independently excuse a power deficit.
+            guard !isBatteryChargingForDisplay, !hasMaterialBatteryAssist else { return neutral }
+        case .discharging:
+            guard batteryFlowEvidence == .discharging || batteryFlowEvidence == .unavailable
+            else { return neutral }
+        }
+
+        if case .optimizedLimit = decision.state {
+            return .reported(decision.state, targetPercent: decision.optimizedLimit)
+        }
+        return .reported(decision.state, targetPercent: limit)
     }
 
     var shouldSuppressPowerDeliveryWarnings: Bool {

@@ -94,7 +94,7 @@ extension TelemetrySnapshot {
             case .chargingToLimit, .chargingBeyondLimit,
                  .aboveConfiguredLimit, .reducingToLimit,
                  .limitConfigured, .optimizedCharging, .optimizedActive,
-                 .optimizedDischarging, nil:
+                 .optimizedDischarging, .reported, nil:
                 break
             }
         }
@@ -198,6 +198,8 @@ extension TelemetrySnapshot {
         }
 
         switch managedChargingState {
+        case let .reported(state, _):
+            return state.headline
         case let .chargingToLimit(targetPercent):
             return L10n.tr(
                 "status.manualLimit.charging",
@@ -248,6 +250,8 @@ extension TelemetrySnapshot {
         }
 
         switch managedChargingState {
+        case let .reported(state, target):
+            return state.detail(snapshot: self, target: target)
         case .chargingToLimit:
             return L10n.text("status.subheadline.manualLimit.charging")
         case .chargingBeyondLimit:
@@ -299,7 +303,7 @@ extension TelemetrySnapshot {
             return L10n.text("status.optimizedCharging.active")
         case .chargingToLimit, .chargingBeyondLimit,
              .aboveConfiguredLimit, .reducingToLimit, .holdingAtLimit,
-             .optimizedCharging, .optimizedHold, .optimizedDischarging:
+             .optimizedCharging, .optimizedHold, .optimizedDischarging, .reported:
             return managedChargingHeadline(for: managedChargingState)
         }
     }
@@ -329,7 +333,7 @@ extension TelemetrySnapshot {
                 "status.subheadline.optimizedCharging.activeFlowUnknown"
             )
         case .chargingToLimit, .reducingToLimit, .holdingAtLimit,
-             .optimizedCharging, .optimizedHold, .optimizedDischarging:
+             .optimizedCharging, .optimizedHold, .optimizedDischarging, .reported:
             return managedChargingSubheadline(for: managedChargingState)
         }
     }
