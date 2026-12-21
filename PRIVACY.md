@@ -15,6 +15,7 @@ Release notarization is handled by Apple during packaging, outside the running a
 PowerLens may read the following local information, depending on what macOS and the hardware expose:
 
 - battery percentage, charging state, charged state, and time estimates
+- the configured charge limit, optimized charging status, current macOS charging decision and estimated completion time when available. PowerLens reads these locally from PowerUI and keeps them out of history and exports. It does not change charging settings or read system logs to determine the reason for a delay
 - battery capacity, cycle count, health, temperature, voltage, current, and power
 - battery serial number or hardware battery identifier
 - adapter description, negotiated input power, voltage, current, and rated power

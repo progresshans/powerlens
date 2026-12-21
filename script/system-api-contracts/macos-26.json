@@ -48,6 +48,42 @@
             "expectedArgumentTypes": ["@", ":", "^@"]
           }
         ]
+      },
+      {
+        "name": "smartChargingDecision",
+        "availabilityRule": "allOrNone",
+        "methods": [
+          {
+            "selector": "smartChargingUIState:chargeLimit:chargingOverrideAllowed:withError:",
+            "dispatch": "instanceMethod",
+            "expectedReturnTypes": ["B"],
+            "expectedArgumentTypes": ["@", ":", "^Q", "^Q", "^B", "^@"]
+          }
+        ]
+      },
+      {
+        "name": "smartChargingStateName",
+        "availabilityRule": "allOrNone",
+        "methods": [
+          {
+            "selector": "stringForSmartChargingUIState:",
+            "dispatch": "classMethod",
+            "expectedReturnTypes": ["@"],
+            "expectedArgumentTypes": ["@", ":", "Q"]
+          }
+        ]
+      },
+      {
+        "name": "chargeCompletionEstimate",
+        "availabilityRule": "allOrNone",
+        "methods": [
+          {
+            "selector": "fullChargeDeadline:",
+            "dispatch": "instanceMethod",
+            "expectedReturnTypes": ["@"],
+            "expectedArgumentTypes": ["@", ":", "^@"]
+          }
+        ]
       }
     ],
     "runtimePolicies": {

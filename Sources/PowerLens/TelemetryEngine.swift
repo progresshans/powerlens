@@ -117,10 +117,12 @@ struct TelemetryCoordinator {
         }
 
         let chargingPolicyObservation = chargingPolicyReader
-            .readChargingPolicyObservation()
+            .readChargingPolicyObservation(includeDecision: result.snapshot.externalConnected)
         return TelemetryReadResult(
             snapshot: result.snapshot.withChargingPolicyStatus(
-                chargingPolicyObservation.status
+                chargingPolicyObservation.status,
+                decision: chargingPolicyObservation.decision,
+                estimatedCompletion: chargingPolicyObservation.estimatedCompletion
             ),
             activeEngine: result.activeEngine,
             systemCompatibilityDiagnostics: [

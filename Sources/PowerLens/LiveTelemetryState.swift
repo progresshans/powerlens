@@ -86,6 +86,7 @@ struct LiveTelemetryState {
 struct LivePowerPresentation {
     let isAwaitingSource: Bool
     let status: PowerStatusPresentation
+    let chargingExplanation: PowerStatusPresentation?
     let readings: PowerFlowReadings
     let graph: PowerFlowGraph
     /// The Mac's own use, matching the Mac node in `graph`.
@@ -108,6 +109,13 @@ struct LivePowerPresentation {
         macPower = readings.macPower
         status = isAwaitingSource ? .sourceTransition
             : PowerStatusPresentation(snapshot: snapshot, resolvedState: resolvedState, readings: readings)
+        if !isAwaitingSource, resolvedState?.managedChargingState?.explainsChargingDecision == true,
+           resolvedState?.powerDeliveryState != .sustainedShortfall,
+           resolvedState?.powerDeliveryState != .transientBatteryAssist {
+            chargingExplanation = status
+        } else {
+            chargingExplanation = nil
+        }
         battery = .battery(snapshot: snapshot, resolvedState: resolvedState)
         health = .health(snapshot: snapshot)
         temperature = .temperature(snapshot: snapshot)

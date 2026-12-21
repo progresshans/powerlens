@@ -18,7 +18,8 @@ PowerLens uses `0.x` versioning until the first stable `1.0` release.
 
 ### Fixed
 
-- With a charge limit set, PowerLens no longer shows "Not enough power coming in" while Optimized Battery Charging runs the Mac from the battery with the charger connected. It now says that charging is delayed and that macOS will charge to the limit again.
+- PowerLens recognizes when macOS deliberately runs on battery power while plugged in. When available, the popover and Dashboard show why charging is delayed, the configured limit and when macOS expects charging to finish.
+- A power shortfall sends one notification until there have been 30 minutes without a confirmed shortfall. The warning stays visible in the app while the problem lasts. A hot battery can still trigger an alert immediately after a warm battery warning.
 
 ### Contributors
 

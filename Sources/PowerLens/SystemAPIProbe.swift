@@ -183,19 +183,25 @@ enum SystemAPIProbe {
             )
         }
 
+        let methods = PowerUIRuntime.contracts.map { contract in
+            let owner: AnyClass? = contract.selectorName == PowerUIRuntime.stateNameContract.selectorName
+                ? NSClassFromString(PowerUIRuntime.utilityClassName) : clientClass
+            let state = owner.map { ObjectiveCMethodInspector.inspect(on: $0, contract: contract) }
+            return methodReport(contract: contract, inspection: state ?? .missing)
+        }
+        // The estimate is queried only during an optimized delay. Reflect an
+        // absent optional method even when today's action doesn't use it.
+        var diagnostic = runtimeObservation
+        if diagnostic.classification == .compatible,
+           let missing = methods.first(where: { $0.state == .missing }) {
+            diagnostic = PowerUIQueryError.unsupported(selector: missing.selector)
+                .diagnostic(classification: .optionalCapabilityMissing)
+        }
         return PowerUIProbeReport(
             frameworkLoaded: true,
             clientClassFound: true,
-            methods: PowerUIRuntime.contracts.map { contract in
-                methodReport(
-                    contract: contract,
-                    inspection: ObjectiveCMethodInspector.inspect(
-                        on: clientClass,
-                        contract: contract
-                    )
-                )
-            },
-            runtimeObservation: runtimeObservation
+            methods: methods,
+            runtimeObservation: diagnostic
         )
     }
 
