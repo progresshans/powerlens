@@ -517,6 +517,33 @@ class VerifySystemAPIProbeTests(unittest.TestCase):
             )
         )
 
+    def test_smart_charging_capabilities_are_optional_but_check_pointer_types(self):
+        contract_profile = profile()
+        for selector in (
+            "smartChargingUIState:chargeLimit:chargingOverrideAllowed:withError:",
+            "stringForSmartChargingUIState:",
+            "fullChargeDeadline:",
+        ):
+            with self.subTest(selector=selector):
+                report = compatible_report(contract_profile)
+                observed = method(report, selector)
+                observed["state"] = "missing"
+                del observed["actualTypeEncoding"]
+                report["powerUI"]["runtimeObservation"] = {
+                    "subsystem": "powerUI",
+                    "classification": "optionalCapabilityMissing",
+                    "reason": "methodMissing",
+                    "component": selector,
+                }
+                result = verification_result(report, contract_profile, mode="hosted")
+                self.assertEqual(result.errors, ())
+                report = compatible_report(contract_profile)
+                method(report, selector)["actualTypeEncoding"] = "return=B;args=@,:,^i"
+                self.assertTrue(any(
+                    selector in error and "actual ABI" in error
+                    for error in validate_report(report, contract_profile)
+                ))
+
     def test_manual_charge_selectors_are_an_all_or_none_capability(self):
         contract_profile = profile()
         report = compatible_report(contract_profile)

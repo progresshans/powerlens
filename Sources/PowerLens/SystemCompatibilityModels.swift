@@ -72,4 +72,5 @@ struct SystemCompatibilityDiagnostic: Codable, Equatable, Sendable {
 struct ChargingPolicyObservation: Equatable, Sendable {
     let status: ObservedChargingPolicyStatus
     let diagnostic: SystemCompatibilityDiagnostic
+    var decision: ChargingDecision?
 }

@@ -178,6 +178,8 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
     /// PowerLens strips it before persistence because the first version of this
     /// feature is presentation-only.
     private(set) var chargingPolicyStatus: ObservedChargingPolicyStatus?
+    /// The live action and optional completion estimate are not historical data.
+    private(set) var chargingDecision: ChargingDecision?
     /// Ports supplying power to connected devices. Nil when the reading is
     /// unavailable, empty when no port supplies power. Not saved in history.
     private(set) var portPowerOutputs: [PortPowerOutput]?
@@ -266,10 +268,12 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
     }
 
     func withChargingPolicyStatus(
-        _ chargingPolicyStatus: ObservedChargingPolicyStatus?
+        _ chargingPolicyStatus: ObservedChargingPolicyStatus?,
+        decision: ChargingDecision? = nil
     ) -> TelemetrySnapshot {
         var copy = self
         copy.chargingPolicyStatus = chargingPolicyStatus
+        copy.chargingDecision = externalConnected ? decision : nil
         return copy
     }
 
@@ -278,6 +282,7 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
     var historySnapshot: Self {
         var copy = self
         copy.chargingPolicyStatus = nil
+        copy.chargingDecision = nil
         copy.portPowerOutputs = nil
         copy.pendingPortOutputs = nil
         return copy

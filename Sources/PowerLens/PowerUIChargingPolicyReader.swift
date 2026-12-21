@@ -33,8 +33,8 @@ struct PowerUIChargingPolicyReader: ChargingPolicyReading, Sendable {
         )
     }
 
-    func readChargingPolicyObservation() -> ChargingPolicyObservation {
-        sessionCache.readChargingPolicyObservation()
+    func readChargingPolicyObservation(includeDecision: Bool) -> ChargingPolicyObservation {
+        sessionCache.readChargingPolicyObservation(includeDecision: includeDecision)
     }
 }
 
@@ -42,6 +42,11 @@ protocol PowerUISmartChargeQuerying: AnyObject {
     func isManualChargeLimitEnabled() throws -> Bool
     func manualChargeLimit() throws -> Int
     func isOptimizedChargingEngaged() throws -> Bool
+    func chargingDecision() throws -> ChargingDecision?
+}
+
+extension PowerUISmartChargeQuerying {
+    func chargingDecision() throws -> ChargingDecision? { nil }
 }
 
 protocol PowerUISmartChargeSessionCreating: AnyObject {
@@ -53,6 +58,38 @@ protocol PowerUISmartChargeSessionCreating: AnyObject {
 
 enum ChargingPolicyStatusResolver {
     static func resolve(
+        using client: any PowerUISmartChargeQuerying,
+        includeDecision: Bool = true
+    ) -> ChargingPolicyObservation {
+        let policy = readPolicy(using: client)
+        guard includeDecision else { return policy }
+
+        // The action can be available when the settings query failed, and
+        // losing this optional query must never erase a known charge limit.
+        do {
+            var result = policy
+            result.decision = try client.chargingDecision()
+            return result
+        } catch {
+            guard policy.diagnostic.classification == .compatible else { return policy }
+            let diagnostic: SystemCompatibilityDiagnostic
+            switch error {
+            case let failure as PowerUIQueryError:
+                if case .unsupported = failure {
+                    diagnostic = failure.diagnostic(classification: .optionalCapabilityMissing)
+                } else {
+                    diagnostic = failure.diagnostic()
+                }
+            default:
+                diagnostic = queryFailureDiagnostic(
+                    for: error, component: PowerUIRuntime.decisionContract.selectorName
+                )
+            }
+            return ChargingPolicyObservation(status: policy.status, diagnostic: diagnostic)
+        }
+    }
+
+    private static func readPolicy(
         using client: any PowerUISmartChargeQuerying
     ) -> ChargingPolicyObservation {
         let isManualLimitEnabled: Bool
@@ -351,6 +388,23 @@ enum ObjectiveCMethodContractInspection: Equatable, Sendable {
 }
 
 enum ObjectiveCMethodInspector {
+    static func queryMethod(
+        on objectClass: AnyClass,
+        contract: ObjectiveCMethodContract
+    ) throws -> Method {
+        guard let method = method(on: objectClass, contract: contract) else {
+            throw PowerUIQueryError.unsupported(selector: contract.selectorName)
+        }
+        guard case .compatible = inspect(on: objectClass, contract: contract) else {
+            throw PowerUIQueryError.incompatibleSignature(
+                selector: contract.selectorName,
+                expected: contract.expectedTypeEncoding,
+                actual: typeEncoding(of: method)
+            )
+        }
+        return method
+    }
+
     static func method(
         on objectClass: AnyClass,
         contract: ObjectiveCMethodContract
@@ -460,12 +514,35 @@ enum PowerUIRuntime {
         argumentTypes: ["@", ":", "^@"]
     )
 
+    static let utilityClassName = "PowerUISmartChargeUtilities"
+    static let decisionContract = ObjectiveCMethodContract(
+        selectorName: "smartChargingUIState:chargeLimit:chargingOverrideAllowed:withError:",
+        dispatch: .instanceMethod,
+        allowedReturnTypes: ["B"],
+        argumentTypes: ["@", ":", "^Q", "^Q", "^B", "^@"]
+    )
+    static let stateNameContract = ObjectiveCMethodContract(
+        selectorName: "stringForSmartChargingUIState:",
+        dispatch: .classMethod,
+        allowedReturnTypes: ["@"],
+        argumentTypes: ["@", ":", "Q"]
+    )
+    static let deadlineContract = ObjectiveCMethodContract(
+        selectorName: "fullChargeDeadline:",
+        dispatch: .instanceMethod,
+        allowedReturnTypes: ["@"],
+        argumentTypes: ["@", ":", "^@"]
+    )
+
     static let contracts = [
         allocateContract,
         initializeContract,
         manualLimitEnabledContract,
         manualLimitContract,
         optimizedChargingContract,
+        decisionContract,
+        stateNameContract,
+        deadlineContract,
     ]
 }
 
@@ -502,7 +579,7 @@ private final class PowerUISmartChargeSessionCache: @unchecked Sendable {
         self.uptime = uptime
     }
 
-    func readChargingPolicyObservation() -> ChargingPolicyObservation {
+    func readChargingPolicyObservation(includeDecision: Bool) -> ChargingPolicyObservation {
         lock.lock()
         defer {
             lock.unlock()
@@ -542,7 +619,7 @@ private final class PowerUISmartChargeSessionCache: @unchecked Sendable {
         }
 
         return autoreleasepool {
-            ChargingPolicyStatusResolver.resolve(using: client)
+            ChargingPolicyStatusResolver.resolve(using: client, includeDecision: includeDecision)
         }
     }
 
@@ -704,7 +781,7 @@ private final class DynamicPowerUISmartChargeClient:
 
     func isManualChargeLimitEnabled() throws -> Bool {
         let contract = PowerUIRuntime.manualLimitEnabledContract
-        let method = try Self.validatedQueryMethod(
+        let method = try ObjectiveCMethodInspector.queryMethod(
             on: objectClass,
             contract: contract
         )
@@ -726,7 +803,7 @@ private final class DynamicPowerUISmartChargeClient:
 
     func manualChargeLimit() throws -> Int {
         let contract = PowerUIRuntime.manualLimitContract
-        let method = try Self.validatedQueryMethod(
+        let method = try ObjectiveCMethodInspector.queryMethod(
             on: objectClass,
             contract: contract
         )
@@ -753,7 +830,7 @@ private final class DynamicPowerUISmartChargeClient:
                 selector: contract.selectorName
             )
         }
-        let method = try Self.validatedQueryMethod(
+        let method = try ObjectiveCMethodInspector.queryMethod(
             on: objectClass,
             contract: contract
         )
@@ -793,6 +870,11 @@ private final class DynamicPowerUISmartChargeClient:
         }
     }
 
+    func chargingDecision() throws -> ChargingDecision? {
+        guard let object else { return nil }
+        return try PowerUIChargingDecisionQuery.read(from: object)
+    }
+
     private func throwIfNeeded(
         _ error: NSError?,
         selector: String
@@ -802,28 +884,6 @@ private final class DynamicPowerUISmartChargeClient:
         }
     }
 
-    private static func validatedQueryMethod(
-        on objectClass: AnyClass,
-        contract: ObjectiveCMethodContract
-    ) throws -> Method {
-        do {
-            return try validatedMethod(on: objectClass, contract: contract)
-        } catch PowerUISessionCreationError.methodMissing {
-            throw PowerUIQueryError.unsupported(selector: contract.selectorName)
-        } catch let PowerUISessionCreationError.incompatibleSignature(
-            selector,
-            expected,
-            actual
-        ) {
-            throw PowerUIQueryError.incompatibleSignature(
-                selector: selector,
-                expected: expected,
-                actual: actual
-            )
-        } catch {
-            throw PowerUIQueryError.unsupported(selector: contract.selectorName)
-        }
-    }
 
     private static func validatedMethod(
         on objectClass: AnyClass,
