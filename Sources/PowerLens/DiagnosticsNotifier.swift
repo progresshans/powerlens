@@ -7,22 +7,32 @@ import UserNotifications
 @MainActor
 final class DiagnosticsNotifier {
     private let planner = DiagnosticsNotificationPlanner()
-    private var lastNotified: [DiagnosticKind: Date] = [:]
+    private var lastNotified: DiagnosticsNotificationPlanner.History = [:]
+    private var deliveryAttempts: [DiagnosticKind: UUID] = [:]
+    private var pendingDiagnostics: [DiagnosticItem]?
+    private var checkingAuthorization = false
     private var didRequestAuthorization = false
 
     func process(diagnostics: [DiagnosticItem]) {
-        guard NotificationPreference.enabled else {
-            return
-        }
+        // A delayed authorization callback must not deliver a warning that
+        // a newer sample has already cleared, or outlive an opt-out.
+        pendingDiagnostics = NotificationPreference.enabled ? diagnostics : nil
+        guard pendingDiagnostics != nil, !checkingAuthorization else { return }
+        checkingAuthorization = true
 
         // Resolve authorization first so the debounce record is only written when
         // a notification can actually be delivered. Otherwise the first alert
         // would be suppressed for the debounce window while the permission prompt
         // is still pending.
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
             let status = settings.authorizationStatus
             Task { @MainActor [weak self] in
-                self?.handle(diagnostics: diagnostics, authorizationStatus: status)
+                guard let self else { return }
+                checkingAuthorization = false
+                guard let latest = pendingDiagnostics else { return }
+                pendingDiagnostics = nil
+                guard NotificationPreference.enabled else { return }
+                handle(diagnostics: latest, authorizationStatus: status)
             }
         }
     }
@@ -54,12 +64,22 @@ final class DiagnosticsNotifier {
             content.title = notification.title
             content.body = notification.body
 
+            let attempt = UUID()
+            deliveryAttempts[notification.kind] = attempt
             let request = UNNotificationRequest(
-                identifier: UUID().uuidString,
+                identifier: notification.kind == .powerDeliveryShortfall
+                    ? "powerlens.powerDeliveryShortfall" : attempt.uuidString,
                 content: content,
                 trigger: nil
             )
-            center.add(request, withCompletionHandler: nil)
+            center.add(request) { [weak self] error in
+                let failed = error != nil
+                Task { @MainActor [weak self] in
+                    guard let self, deliveryAttempts[notification.kind] == attempt else { return }
+                    deliveryAttempts[notification.kind] = nil
+                    if failed { lastNotified[notification.kind] = nil }
+                }
+            }
         }
     }
 
