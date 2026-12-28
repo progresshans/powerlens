@@ -30,6 +30,8 @@ PowerLens checks USB connections on each More Precise refresh. It uses temporary
 
 ## Data Stored Locally
 
+PowerLens keeps pending alerts and notification timers in memory. A power source change or wake cancels any power alert still waiting for permission.
+
 PowerLens stores preferences in macOS `UserDefaults`, including language, telemetry engine, menu bar display style, and Dock visibility.
 
 PowerLens stores recent telemetry history in:
