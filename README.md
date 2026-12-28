@@ -87,15 +87,9 @@ Power sensors on a Mac update at slightly different moments, so raw readings rar
 
 With **More Precise** active, the live flow separates power supplied to USB-C devices from the Mac's own use when the readings allow it. **USB Ports** combines the outputs into one strand. **Show Details** lists individual ports and available device names. A newly connected device can show **Measuring** for up to 90 seconds while macOS averages its first reading. A port without a USB data connection can still report power.
 
-A sustained power warning can include the approximate USB output, or a minimum when only some ports report power. PowerLens omits USB from a new warning if the connection scan fails. It suggests powering devices separately only when the known output exceeds the shortfall in both measured and displayed figures.
+The Dashboard and History charts open in **Overview**, which shows total system load including USB output. Choose **Mac · USB** to see the two separately. A sustained power warning also shows how much goes to USB devices. If that is more than the shortfall, PowerLens suggests powering them separately.
 
-The Dashboard and History charts open in **Overview**, which shows total system load including USB output. Choose **Mac · USB** when paired measurements are available. With no device or output, a successful scan keeps Mac power on the chart and USB at 0W. An explicit zero from a connected port counts too. A power-only device can remain undetectable until its first report, usually about a minute.
-
-When only some ports report power and their output can be separated, the popover and Dashboard show an upper bound for the Mac and a lower bound for USB. For example, if the total is 24.3W, one port reports 7.8W and a hub has no reading, the flow shows **Mac ≤ 16.5W** and **USB Ports ≥ 7.8W**. With only a hub attached, or when the known output is below 0.1W, the flow shows just the limit for the Mac, such as **Mac ≤ 24.3W**. The menu bar shows the same number without the symbol. The symbols and explanation disappear when all ports report. Show Details keeps the individual readings.
-
-History needs a complete scan and a valid reading for every directly attached port. A reading without a port number may duplicate another reading, so it prevents a saved total and does not contribute to the minimum in the flow or in warnings. Unknown, older and summarized readings contribute only to the overall chart. The Mac card shows how many samples went into the last-hour average. If none can be split, it shows the overall average including USB.
-
-Each History point represents an average over the paired samples in its interval. Selecting any time in that interval shows the same pair. Missing intervals and gaps between paired samples longer than the interval break the line. The separate chart provides both readings in watts to accessibility tools.
+macOS does not report how much power some hubs and other devices draw. PowerLens then shows limits instead of exact values. If the total is 24.3W and only one port reports 7.8W, you see **Mac ≤ 16.5W** and **USB Ports ≥ 7.8W**. The separate charts stay blank while such a device is connected. The Mac card shows how many readings its hourly average used. Older and summarized history shows only the total.
 
 A reading PowerLens cannot get is shown as unknown, never as a healthy default. Battery power calculated from current and voltage is marked with `≈`.
 
