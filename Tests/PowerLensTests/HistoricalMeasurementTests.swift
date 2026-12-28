@@ -27,7 +27,7 @@ struct HistoricalMeasurementTests {
         let trend = try await store.batteryHealthTrend(since: start)
         #expect(trend.map(\.fullChargeCapacityMah) == [5100, 5050, 5100, 5050])
         #expect(trend.map { $0.date.timeIntervalSince(start) } == [0, 60, 180, 240])
-        #expect(try version(url) == Int64(HistorySchema.currentVersion))
+        #expect(try version(url) == 5)
     }
 
     @Test(arguments: [0.3504, -0.3504, -9.093])
@@ -72,62 +72,54 @@ struct HistoricalMeasurementTests {
     }
 
     @Test(arguments: [3600, 86400])
-    func rawAndRolledUpSplitsUseTheSamePairedSamples(bucketSeconds: Int) async throws {
-        let directory = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = HistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"))
-        let start = Date(timeIntervalSince1970: 1_728_000_000)
-        let end = start.addingTimeInterval(Double(bucketSeconds))
-        let range = DateInterval(start: start, end: end)
-        let samples: [(Double, Double?)] = [(24.3, 7.8), (80, nil), (10.1, 2.3), (6.1, 11.4)]
-        for (index, pair) in samples.enumerated() {
-            try await store.append(makeTelemetrySnapshot(
-                timestamp: start.addingTimeInterval(Double(index * 60 + 15)),
-                adapterInputPowerW: pair.0, systemLoadW: pair.0,
-                portPowerOutputs: pair.1.map {
-                    [.init(portIndex: 2, watts: $0, voltageV: nil, currentA: nil, allocatedW: nil, deviceName: "TestDevice")]
-                }
-            ))
-        }
-        let raw = try await store.aggregatedSeries(for: range, bucketSeconds: bucketSeconds)
-        let point = try #require(raw.first)
-        let expected = RecordedPowerSplit(macW: 12.15, usbW: 5.05, sampleCount: 2)
-        #expect(point.powerSplit == expected)
-        #expect(point.avgSystemLoadW == 30.125)
-        #expect(point.sampleCount == 4)
-        let recent = try await store.loadRecentRecords(since: start).map(RecentPowerSample.init(record:))
-        #expect(recent.map(\.powerSplit) == [
-            .init(macW: 16.5, usbW: 7.8), nil, .init(macW: 7.8, usbW: 2.3), nil,
-        ])
-        let insights = try await store.loadInsights(for: .last24Hours, now: start.addingTimeInterval(300))
-        #expect(insights.series.first?.powerSplit == expected)
-        #expect(insights.series.first?.bucketStart == start.addingTimeInterval(15))
-
-        try await store.purge(olderThan: end, rollupBucketSeconds: bucketSeconds)
-        let retained = try await store.rollupSeries(for: range)
-        #expect(retained.first?.powerSplit == expected)
-        #expect(retained.first?.avgSystemLoadW == point.avgSystemLoadW)
-        #expect(try await store.loadRecent(since: start).isEmpty)
-        try await store.purge(olderThan: end, rollupBucketSeconds: nil)
-        #expect(try await store.rollupSeries(for: range).isEmpty)
-    }
-
-    @Test(arguments: [3600, 86400])
-    func confirmedZeroesSurviveStorageAndCountTowardsBothAverages(bucketSeconds: Int) async throws {
+    func splitsAverageOnlySamplesWithAKnownTotalAndEndWithFullDetail(bucketSeconds: Int) async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = HistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"))
         let start = Date(timeIntervalSince1970: 1_728_000_000)
         let range = DateInterval(start: start, duration: Double(bucketSeconds))
-        let phone = PortPowerOutput(portIndex: 2, watts: 7.8, voltageV: nil, currentA: nil, allocatedW: nil)
+        // Known, unknown, known, and a reading that exceeds the system load.
+        let samples: [(Double, Double?)] = [(24.3, 7.8), (80, nil), (10.1, 2.3), (6.1, 11.4)]
+        for (index, pair) in samples.enumerated() {
+            try await store.append(makeTelemetrySnapshot(
+                timestamp: start.addingTimeInterval(Double(index * 60 + 15)),
+                adapterInputPowerW: pair.0, systemLoadW: pair.0, portPowerOutputs: pair.1.map { [port($0)] }
+            ))
+        }
+        let point = try #require(try await store.aggregatedSeries(for: range, bucketSeconds: bucketSeconds).first)
+        let expected = RecordedPowerSplit(systemW: 17.2, usbW: 5.05, sampleCount: 2)
+        #expect(expected?.macW == 12.15)
+        #expect(point.powerSplit == expected)
+        #expect(point.avgSystemLoadW == 30.125)
+        #expect(point.sampleCount == 4)
+        let recent = try await store.loadRecentRecords(since: start).map(RecentPowerSample.init(record:))
+        #expect(recent.map { $0.powerSplit?.macW } == [16.5, nil, 7.8, nil])
+        #expect(recent.map { $0.powerSplit?.usbW } == [7.8, nil, 2.3, nil])
+        let insights = try await store.loadInsights(for: .last24Hours, now: start.addingTimeInterval(300))
+        #expect(insights.series.first?.powerSplit == expected)
+        #expect(insights.series.first?.bucketStart == start.addingTimeInterval(15))
+
+        // Long-term summaries keep the system load and drop the USB total.
+        try await store.purge(olderThan: range.end, rollupBucketSeconds: bucketSeconds)
+        let retained = try await store.rollupSeries(for: range)
+        #expect(retained.count == 1 && retained.first?.powerSplit == nil)
+        #expect(retained.first?.avgSystemLoadW == point.avgSystemLoadW)
+        #expect(try await store.loadRecent(since: start).isEmpty)
+    }
+
+    @Test
+    func confirmedZeroesCountTowardsTheAverageAndAPendingDeviceDoesNot() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"))
+        let start = Date(timeIntervalSince1970: 1_728_000_000)
         let totals = [15.0, 24.3, 16.5, 28.2]
         for (index, total) in totals.enumerated() {
-            let sample = makeTelemetrySnapshot(
+            try await store.append(makeTelemetrySnapshot(
                 timestamp: start.addingTimeInterval(Double(index) * 60),
-                adapterInputPowerW: total, systemLoadW: total, portPowerOutputs: index == 1 ? [phone] : [],
+                adapterInputPowerW: total, systemLoadW: total, portPowerOutputs: index == 1 ? [port(7.8)] : [],
                 pendingPortOutputs: index == 3 ? [.init(portIndex: 3, deviceName: "Dock")] : []
-            )
-            try await store.append(sample)
+            ))
         }
         let recent = try await store.loadRecentRecords(since: start).map(RecentPowerSample.init(record:))
         #expect(recent.map(\.systemW) == totals)
@@ -137,82 +129,83 @@ struct HistoricalMeasurementTests {
         #expect(trace.points.map(\.split.usbW) == [0, 7.8, 0])
         #expect(trace.macAverageW == 16)
 
-        let average = RecordedPowerSplit(macW: 16, usbW: 2.6, sampleCount: 3)
-        let raw = try await store.aggregatedSeries(for: range, bucketSeconds: bucketSeconds)
-        #expect(raw.first?.powerSplit == average)
-        #expect(raw.first?.avgSystemLoadW == 21)
-        try await store.purge(olderThan: range.end, rollupBucketSeconds: bucketSeconds)
-        let retained = try await store.rollupSeries(for: range)
-        #expect(retained.first?.powerSplit == average)
-        #expect(retained.first?.avgSystemLoadW == 21)
+        let hour = DateInterval(start: start, duration: 3600)
+        let bucket = try #require(try await store.aggregatedSeries(for: hour, bucketSeconds: 3600).first)
+        #expect(bucket.powerSplit == RecordedPowerSplit(systemW: 18.6, usbW: 2.6, sampleCount: 3))
+        #expect(bucket.powerSplit?.macW == 16)
+        #expect(bucket.avgSystemLoadW == 21)
     }
 
     @Test
-    func aWholeBucketWithNoUSBPowerIsNotAMissingBucket() async throws {
+    func uninterruptedRecordingIsOneLineWhereverSamplesFallInABucket() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = HistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"))
         let start = Date(timeIntervalSince1970: 1_728_000_000)
-        let range = DateInterval(start: start, duration: 7200)
-        for (index, watts) in [12.0, 14.0, 16.0].enumerated() {
+        // The app saves about every 62 seconds, so samples drift across buckets.
+        for index in 0..<200 {
             try await store.append(makeTelemetrySnapshot(
-                timestamp: start.addingTimeInterval(Double(index * 1800)),
-                systemLoadW: watts, portPowerOutputs: []
+                timestamp: start.addingTimeInterval(7 + Double(index) * 62.5), systemLoadW: 12, portPowerOutputs: []
             ))
         }
-        try await store.purge(olderThan: range.end, rollupBucketSeconds: 3600)
-        let buckets = try await store.rollupSeries(for: range)
-        let trace = PowerSplitSeries(buckets: buckets)
-        #expect(trace.points.map(\.split.macW) == [13, 16])
-        #expect(trace.points.map(\.split.usbW) == [0, 0])
-        #expect(trace.points.map(\.split.sampleCount) == [2, 1])
-        #expect(trace.points.map(\.segment) == [1, 1])
-        #expect(trace.macAverageW == 14)
+        let range = HistoryRange.last24Hours
+        let data = try await store.loadInsights(for: range, now: start.addingTimeInterval(200 * 62.5))
+        let trace = PowerSplitSeries(buckets: data.series, bucketSeconds: range.bucketSeconds)
+        #expect(trace.points.count == data.series.count)
+        #expect(Set(trace.points.map(\.segment)) == [1])
+        #expect(trace.macAverageW == 12)
     }
 
     @Test
-    func versionFiveMigrationPreservesTotalsAndDoesNotInventUSBSamples() async throws {
+    func savingUSBOutputLeavesTheSchemaOlderBuildsCanOpen() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("history.sqlite3")
         let store = HistoryStore(databaseURL: url)
         let start = Date(timeIntervalSince1970: 1_728_000_000)
-        let boundary = start.addingTimeInterval(3600)
-        try await store.append(makeTelemetrySnapshot(timestamp: start, systemLoadW: 17.275))
-        try await store.append(makeTelemetrySnapshot(timestamp: boundary, systemLoadW: 12.3456))
-        try await store.purge(olderThan: boundary, rollupBucketSeconds: 3600)
-        try sql(url, """
-            ALTER TABLE telemetry_samples DROP COLUMN mac_share_mw;
-            ALTER TABLE telemetry_samples DROP COLUMN usb_output_mw;
-            ALTER TABLE history_rollups DROP COLUMN mac_share_sum_mw;
-            ALTER TABLE history_rollups DROP COLUMN usb_output_sum_mw;
-            ALTER TABLE history_rollups DROP COLUMN power_split_count;
-            PRAGMA user_version = 5;
-            """)
-        let rows = try await store.loadRecentRecords(since: start)
-        let legacy = try #require(rows.first)
-        #expect(legacy.snapshot.systemLoadW == 12.3456)
-        #expect(legacy.powerSplit == nil)
-        let rollup = try await store.rollupSeries(for: .init(start: start, end: boundary))
-        #expect(rollup.first?.avgSystemLoadW == 17.275)
-        #expect(rollup.first?.powerSplit == nil)
-        #expect(try version(url) == 6)
-        let backup = HistoryDatabaseBackup.url(for: url, schemaVersion: 5)
-        #expect(try version(backup) == 5)
-        let backupBytes = try Data(contentsOf: backup)
+        // A database as 0.9.7 leaves it: version 5, no USB total and no index.
+        try await store.append(makeTelemetrySnapshot(timestamp: start, systemLoadW: 12.3456))
+        try sql(url, "DROP INDEX telemetry_samples_usb_output_idx;")
+        let old = try #require(try await store.loadRecentRecords(since: start).first)
+        #expect(old.snapshot.systemLoadW == 12.3456)
+        #expect(old.usbOutputW == nil && old.powerSplit == nil)
+
         try await store.append(makeTelemetrySnapshot(
-            timestamp: boundary.addingTimeInterval(60), systemLoadW: 15,
-            portPowerOutputs: [.init(portIndex: 1, watts: 2, voltageV: nil, currentA: nil, allocatedW: nil)]
+            timestamp: start.addingTimeInterval(60), systemLoadW: 15, portPowerOutputs: [port(2)]
         ))
-        let mixed = try await store.aggregatedSeries(
-            for: DateInterval(start: boundary, duration: 3600), bucketSeconds: 3600
-        )
-        #expect(mixed.first?.powerSplit == RecordedPowerSplit(macW: 13, usbW: 2))
-        #expect(try Data(contentsOf: backup) == backupBytes)
+        #expect(try version(url) == 5)
+        #expect(try HistoryDatabaseBackup.existingBackups(for: url).isEmpty)
+        let hour = DateInterval(start: start, duration: 3600)
+        let mixed = try await store.aggregatedSeries(for: hour, bucketSeconds: 3600)
+        #expect(mixed.first?.powerSplit == RecordedPowerSplit(systemW: 15, usbW: 2))
+        #expect(mixed.first?.sampleCount == 2)
+
+        // Every payload still decodes with the fields 0.9.7 knows.
+        struct PayloadIn097: Decodable {
+            let version: Int
+            let capturedAt: Date
+            let systemLoadW: Double?
+            let powerMeasurementSetSource: PowerMeasurementSetSource?
+        }
+        let payloads = try texts(url, "SELECT measurement_payload FROM telemetry_samples ORDER BY ts;")
+        let decoded = try payloads.map { try JSONDecoder().decode(PayloadIn097.self, from: Data($0.utf8)) }
+        #expect(decoded.map(\.version) == [1, 1])
+        #expect(decoded.map(\.systemLoadW) == [12.3456, 15])
+        #expect(payloads.map { $0.contains("usbOutputW") } == [false, true])
     }
 
     @Test
-    func historyCarriesOnlyAcceptedDisplayedPairsAndKeepsRawExports() async throws {
+    func chartsReadUSBOutputWithoutOpeningPayloads() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.sqlite3")
+        try await HistoryStore(databaseURL: url).append(makeTelemetrySnapshot(portPowerOutputs: []))
+        let plan = try texts(url, "EXPLAIN QUERY PLAN \(HistoryStore.powerSplitQuery)", column: 3)
+        #expect(plan.contains { $0.contains("USING COVERING INDEX telemetry_samples_usb_output_idx") })
+    }
+
+    @Test
+    func historySavesTheUnroundedTotalAndNothingAboutThePorts() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("history.sqlite3")
@@ -222,16 +215,11 @@ struct HistoricalMeasurementTests {
                             deviceName: "SensitiveDeviceName")
         }
         let snapshot = makeTelemetrySnapshot(systemLoadW: 20.045, portPowerOutputs: outputs)
-        let expected = RecordedPowerSplit(macW: 17.6, usbW: 2.4)
-        #expect(RecordedPowerSplit(snapshot: snapshot) == expected)
-        #expect(RecordedPowerSplit(snapshot: makeTelemetrySnapshot(portPowerOutputs: nil)) == nil)
-        #expect(RecordedPowerSplit(snapshot: makeTelemetrySnapshot(systemLoadW: nil, portPowerOutputs: [])) == nil)
-        #expect(RecordedPowerSplit(snapshot: makeTelemetrySnapshot(systemLoadW: nil, portPowerOutputs: outputs)) == nil)
-        #expect(RecordedPowerSplit(snapshot: makeTelemetrySnapshot(batteryCurrentA: .nan, portPowerOutputs: outputs)) == nil)
         try await store.append(snapshot)
-        let records = try await store.loadRecentRecords(since: snapshot.timestamp)
-        let row = try #require(records.first)
-        #expect(row.powerSplit == expected)
+        let row = try #require(try await store.loadRecentRecords(since: snapshot.timestamp).first)
+        #expect(row.usbOutputW == 2.498)
+        #expect(row.powerSplit == RecordedPowerSplit(systemW: 20.045, usbW: 2.498))
+        #expect(row.powerSplit?.macW == 17.547)
         #expect(row.snapshot.systemLoadW == 20.045)
         #expect(row.snapshot.portPowerOutputs == nil)
         #expect(row.snapshot.pendingPortOutputs == nil)
@@ -240,9 +228,22 @@ struct HistoricalMeasurementTests {
             let output = try HistoryExporter.data(for: [row.snapshot], format: format)
             let text = String(decoding: output, as: UTF8.self)
             #expect(!text.contains("SensitiveDeviceName"))
-            #expect(!text.contains("usbW") && !text.contains("macW"))
+            #expect(!text.contains("usbOutputW") && !text.contains("2.498"))
             #expect(text.contains("20.045"))
         }
+    }
+
+    @Test
+    func onlyReadingsThatFitTheSystemLoadBecomeATotal() {
+        func total(_ snapshot: TelemetrySnapshot) -> Double? { snapshot.recordedUSBOutputW }
+        #expect(total(makeTelemetrySnapshot(systemLoadW: 20, portPowerOutputs: [])) == 0)
+        // Too small to draw beside the Mac, but still a reading and not a gap.
+        #expect(total(makeTelemetrySnapshot(systemLoadW: 20, portPowerOutputs: [port(0.04)])) == 0.04)
+        #expect(total(makeTelemetrySnapshot(systemLoadW: 20, portPowerOutputs: nil)) == nil)
+        #expect(total(makeTelemetrySnapshot(systemLoadW: nil, portPowerOutputs: [])) == nil)
+        #expect(total(makeTelemetrySnapshot(systemLoadW: nil, portPowerOutputs: [port(2)])) == nil)
+        #expect(total(makeTelemetrySnapshot(systemLoadW: 20, portPowerOutputs: [port(20)])) == nil)
+        #expect(total(makeTelemetrySnapshot(batteryCurrentA: .nan, systemLoadW: 20, portPowerOutputs: [port(2)])) == nil)
     }
 
     @Test
@@ -282,14 +283,14 @@ struct HistoricalMeasurementTests {
         let store = HistoryStore(databaseURL: url)
         let sample = makeTelemetrySnapshot(batteryPowerW: 0.3504, powerMeasurementSetSource: .smc)
         try await store.append(sample)
-        try sql(url, "ALTER TABLE telemetry_samples DROP COLUMN measurement_payload; PRAGMA user_version = 4;")
+        try sql(url, versionFourSQL)
         let restored = try await store.loadRecent(since: sample.timestamp)
         #expect(restored.first?.powerMeasurementSetSource == nil)
         #expect(restored.first?.batteryPowerW == 0.35)
         let backup = HistoryDatabaseBackup.url(for: url, schemaVersion: 4)
         #expect(FileManager.default.fileExists(atPath: backup.path))
         #expect(try version(backup) == 4)
-        #expect(try version(url) == Int64(HistorySchema.currentVersion))
+        #expect(try version(url) == 5)
         let bytes = try Data(contentsOf: backup)
         _ = try await store.loadRecent(since: sample.timestamp)
         #expect(try Data(contentsOf: backup) == bytes)
@@ -325,7 +326,7 @@ struct HistoricalMeasurementTests {
         let store = HistoryStore(databaseURL: url)
         let date = Date(timeIntervalSince1970: 2_000_000_000)
         try await store.append(makeTelemetrySnapshot(timestamp: date))
-        try sql(url, "ALTER TABLE telemetry_samples DROP COLUMN measurement_payload; PRAGMA user_version = 4;")
+        try sql(url, versionFourSQL)
         _ = try await store.loadRecent(since: date)
         let backup = HistoryDatabaseBackup.url(for: url, schemaVersion: 4)
         try FileManager.default.setAttributes([.creationDate: date], ofItemAtPath: backup.path)
@@ -347,7 +348,7 @@ struct HistoricalMeasurementTests {
         let store = HistoryStore(databaseURL: url)
         let sample = makeTelemetrySnapshot()
         try await store.append(sample)
-        try sql(url, "ALTER TABLE telemetry_samples DROP COLUMN measurement_payload; PRAGMA user_version = 4;")
+        try sql(url, versionFourSQL)
         _ = try await store.loadRecent(since: sample.timestamp)
         let backup = HistoryDatabaseBackup.url(for: url, schemaVersion: 4)
         #expect(FileManager.default.fileExists(atPath: backup.path))
@@ -394,6 +395,23 @@ struct HistoricalMeasurementTests {
         await #expect(throws: (any Error).self) {
             _ = try await store.loadRecent(since: sample.timestamp)
         }
+        // Charts read the columns, and the USB index must not block a save.
+        try await store.append(makeTelemetrySnapshot(timestamp: sample.timestamp.addingTimeInterval(60), portPowerOutputs: []))
+        let day = DateInterval(start: sample.timestamp.addingTimeInterval(-60), duration: 86_400)
+        let series = try await store.aggregatedSeries(for: day, bucketSeconds: 86_400 * 365)
+        #expect(series.map(\.sampleCount) == [2])
+        #expect(series.first?.powerSplit?.sampleCount == 1)
+    }
+
+    /// Version 4 had no payload, so nothing could be indexed inside it.
+    private let versionFourSQL = """
+        DROP INDEX telemetry_samples_usb_output_idx;
+        ALTER TABLE telemetry_samples DROP COLUMN measurement_payload;
+        PRAGMA user_version = 4;
+        """
+
+    private func port(_ watts: Double) -> PortPowerOutput {
+        .init(portIndex: 2, watts: watts, voltageV: nil, currentA: nil, allocatedW: nil, deviceName: "TestDevice")
     }
 
     private func temporaryDirectory() throws -> URL {
@@ -408,6 +426,20 @@ struct HistoricalMeasurementTests {
         let connection = try #require(db)
         defer { sqlite3_close(connection) }
         try SQLiteStatement.execute(sql, using: connection)
+    }
+
+    private func texts(_ url: URL, _ sql: String, column: Int32 = 0) throws -> [String] {
+        var db: OpaquePointer?
+        #expect(sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK)
+        let connection = try #require(db)
+        defer { sqlite3_close(connection) }
+        let statement = try SQLiteStatement.prepare(sql, using: connection, operation: "read test values")
+        defer { sqlite3_finalize(statement) }
+        var values: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            values.append(SQLiteStatement.textValue(statement, index: column) ?? "")
+        }
+        return values
     }
 
     private func version(_ url: URL) throws -> Int64? {

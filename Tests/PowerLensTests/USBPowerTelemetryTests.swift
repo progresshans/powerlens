@@ -44,12 +44,12 @@ struct USBPowerTelemetryTests {
         func read() throws -> RecordedPowerSplit? {
             RecordedPowerSplit(snapshot: try reader.readSnapshot())
         }
-        let macOnly = try #require(RecordedPowerSplit(macW: 20, usbW: 0))
+        let macOnly = try #require(RecordedPowerSplit(systemW: 20, usbW: 0))
         #expect(try read() == macOnly)
         io.devices = [2: .init(devices: [1: "Phone"])]
         #expect(try read() == nil)
         io.records = [["PortIndex": 2, "Watts": 7800, "AccumulatorCount": 119]]
-        #expect(try read() == RecordedPowerSplit(macW: 12.2, usbW: 7.8))
+        #expect(try read() == RecordedPowerSplit(systemW: 20, usbW: 7.8))
         io.devices = [:]
         // macOS still exposes the disconnected phone's last reading.
         #expect(try read() == macOnly)
@@ -58,7 +58,7 @@ struct USBPowerTelemetryTests {
 
         // Power-only devices can report output without a USB product name.
         io.records = [["PortIndex": 1, "Watts": 1200]]
-        #expect(try read() == RecordedPowerSplit(macW: 18.8, usbW: 1.2))
+        #expect(try read() == RecordedPowerSplit(systemW: 20, usbW: 1.2))
     }
 
     @Test

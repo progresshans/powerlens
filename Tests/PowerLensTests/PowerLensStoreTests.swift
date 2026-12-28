@@ -374,7 +374,7 @@ struct PowerLensStoreTests {
         #expect(store.telemetryHealth == .live)
         #expect(store.historyHealth == .available)
         let split = await historyStore.lastPowerSplit
-        #expect(split == (pending ? nil : RecordedPowerSplit(macW: 12.9, usbW: 3.8)))
+        #expect(split == (pending ? nil : RecordedPowerSplit(systemW: 16.7, usbW: 3.8)))
         #expect(await historyStore.appendedSnapshots() == [historicalSnapshot])
     }
 

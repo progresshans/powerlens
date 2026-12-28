@@ -52,7 +52,7 @@ struct InsightsView: View {
                 if data.hasSeries {
                     summaryGrid(data.summary)
                     BatteryLevelChartCard(points: data.series)
-                    PowerFlowChartCard(points: data.series)
+                    PowerFlowChartCard(points: data.series, bucketSeconds: data.range.bucketSeconds)
                 } else {
                     emptyState
                 }
@@ -328,9 +328,9 @@ private struct PowerFlowChartCard: View {
     private let loadName = L10n.text("insights.series.load")
     private let batteryName = L10n.text("insights.series.battery")
 
-    init(points: [AggregatedTelemetryPoint]) {
+    init(points: [AggregatedTelemetryPoint], bucketSeconds: Int) {
         self.points = points
-        self.series = PowerSplitSeries(buckets: points)
+        self.series = PowerSplitSeries(buckets: points, bucketSeconds: bucketSeconds)
     }
 
     private var selectedPoint: AggregatedTelemetryPoint? {

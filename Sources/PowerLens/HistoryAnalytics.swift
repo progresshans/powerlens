@@ -83,8 +83,8 @@ struct AggregatedTelemetryPoint: Identifiable, Equatable, Sendable {
     let avgTemperatureC: Double?
     let maxTemperatureC: Double?
     let sampleCount: Int
+    /// Nil without a saved USB total, which includes every long-term summary.
     let powerSplit: RecordedPowerSplit?
-    let bucketSeconds: Int
 
     var id: Date { bucketStart }
 }

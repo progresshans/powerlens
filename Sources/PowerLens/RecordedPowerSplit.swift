@@ -1,39 +1,44 @@
 import Foundation
 
-/// The two values shown together in a balanced flow. Keep the exact displayed
-/// pair so rounding individual ports cannot change the Mac value on reload.
-/// A confirmed idle port contributes zero. Unknown, pending and legacy
-/// samples have no pair, including in averages.
+/// Mac use and USB output over the same samples. History saves only the USB
+/// total. The Mac's share is the system load without it. Samples with an
+/// unknown total have no split, including in averages.
 struct RecordedPowerSplit: Equatable, Sendable {
     let macW: Double
     let usbW: Double
     let sampleCount: Int
 
-    init?(macW: Double?, usbW: Double?, sampleCount: Int = 1) {
-        guard let macW, let usbW, macW.isFinite, usbW.isFinite,
-              macW >= 0, usbW >= 0, macW > 0 || usbW == 0, sampleCount > 0 else { return nil }
-        self.macW = macW
-        self.usbW = usbW
+    /// Kept to the milliwatt, the precision of the system load column, so one
+    /// sample and a chart bucket holding only that sample agree.
+    init?(systemW: Double?, usbW: Double?, sampleCount: Int = 1) {
+        guard let systemW, let usbW, systemW.isFinite, usbW.isFinite, systemW >= 0, usbW >= 0,
+              usbW == 0 || usbW < systemW, sampleCount > 0 else { return nil }
+        macW = ((systemW - usbW) * 1000).rounded() / 1000
+        self.usbW = (usbW * 1000).rounded() / 1000
         self.sampleCount = sampleCount
     }
 
-    init?(snapshot: TelemetrySnapshot, readings: PowerFlowReadings? = nil) {
-        guard let ports = snapshot.portPowerOutputs,
-              snapshot.pendingPortOutputs?.isEmpty != false else { return nil }
-        let flow = readings ?? PowerFlowReadings(snapshot: snapshot)
+    init?(snapshot: TelemetrySnapshot) {
+        self.init(systemW: snapshot.systemLoadW, usbW: snapshot.recordedUSBOutputW)
+    }
+}
+
+extension TelemetrySnapshot {
+    /// The USB total to save with this sample. Zero needs a complete read with
+    /// no device and no output. Nil while a new device is being measured, or
+    /// when the ports and the system load cannot describe the same moment.
+    var recordedUSBOutputW: Double? {
+        guard let ports = portPowerOutputs, pendingPortOutputs?.isEmpty != false else { return nil }
+        let flow = PowerFlowReadings(snapshot: self)
         guard flow.systemPowerSource == .measured else { return nil }
-        if ports.isEmpty {
-            self.init(macW: flow.systemPower?.watts, usbW: 0)
-        } else {
-            // A rejected or sub-resolution reading is not a confirmed zero.
-            guard let split = flow.deviceSplit else { return nil }
-            self.init(macW: split.mac.watts, usbW: split.devices.watts)
-        }
+        guard !ports.isEmpty else { return 0 }
+        guard flow.hasBalancedFlow, flow.rejectedDeviceTotalW == nil else { return nil }
+        return ports.reduce(0) { $0 + $1.watts }
     }
 }
 
 /// Missing observations and sleep gaps break the line. Single observations
-/// still get a visible point. Bucket widths can differ across retention tiers.
+/// still get a visible point.
 struct PowerSplitSeries {
     struct Point: Identifiable {
         enum ID: Hashable {
@@ -59,36 +64,45 @@ struct PowerSplitSeries {
     }
 
     init(recent: [RecentPowerSample]) {
-        self.init(observations: recent.map {
-            (.sample($0.id), $0.date, $0.powerSplit, HistoryStore.maximumAwakeGapSeconds)
-        }, window: RecentPowerSample.window)
+        // Half of a one-minute sample on either side.
+        self.init(
+            observations: recent.map { (.sample($0.id), $0.date, $0.powerSplit) },
+            longestStep: TimeInterval(HistoryStore.maximumAwakeGapSeconds), radius: 30, window: RecentPowerSample.window
+        )
     }
 
-    init(buckets: [AggregatedTelemetryPoint]) {
-        self.init(observations: buckets.map {
-            (.bucket($0.bucketStart), $0.bucketStart, $0.powerSplit, $0.bucketSeconds)
-        }, window: nil)
+    init(buckets: [AggregatedTelemetryPoint], bucketSeconds: Int) {
+        let width = TimeInterval(bucketSeconds)
+        self.init(
+            observations: buckets.map { (.bucket($0.bucketStart), $0.bucketStart, $0.powerSplit) },
+            longestStep: width, radius: width / 2, window: nil
+        )
     }
 
-    private init(observations: [(Point.ID, Date, RecordedPowerSplit?, Int)], window: TimeInterval?) {
+    /// Two neighbors at most `longestStep` apart share a line. `radius` is how
+    /// far from a point the cursor still selects it.
+    private init(
+        observations: [(Point.ID, Date, RecordedPowerSplit?)],
+        longestStep: TimeInterval,
+        radius: TimeInterval,
+        window: TimeInterval?
+    ) {
         let end = observations.last?.1 ?? .distantPast
         let start = window.map { end.addingTimeInterval(-$0) } ?? observations.first?.1 ?? end
         domain = start < end ? start...end : end.addingTimeInterval(-30)...end.addingTimeInterval(30)
 
         var points: [Point] = []
-        var previousEnd: Date?
+        var latestConnected: Date?
         var segment = 0
         var macSum = 0.0
         var sampleCount = 0
-        for (id, date, split, interval) in observations {
+        for (id, date, split) in observations {
             guard let split else {
-                previousEnd = nil
+                latestConnected = nil
                 continue
             }
-            let connected = previousEnd.map { date <= $0 } ?? false
-            // Half a bucket (or half a one-minute sample) on either side.
-            // Contiguous points share the midpoint, even across changes in resolution.
-            let radius = window == nil ? TimeInterval(interval) / 2 : 30
+            let connected = latestConnected.map { date <= $0 } ?? false
+            // Neighbors on one line share the midpoint.
             var lower = date.addingTimeInterval(-radius)
             if connected, let previous = points.last {
                 lower = previous.date.addingTimeInterval(date.timeIntervalSince(previous.date) / 2)
@@ -101,7 +115,7 @@ struct PowerSplitSeries {
                 id: id, date: date, split: split, segment: segment, isIsolated: !connected,
                 selectableDates: lower...date.addingTimeInterval(radius)
             ))
-            previousEnd = date.addingTimeInterval(TimeInterval(interval))
+            latestConnected = date.addingTimeInterval(longestStep)
             macSum += split.macW * Double(split.sampleCount)
             sampleCount += split.sampleCount
         }

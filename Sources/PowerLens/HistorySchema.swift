@@ -1,7 +1,7 @@
 import Foundation
 
 enum HistorySchema {
-    static let currentVersion = 6
+    static let currentVersion = 5
 
     static let creationStatements = [
         """
@@ -77,8 +77,6 @@ enum HistorySchema {
             system_load_mw INTEGER,
             battery_power_source_code INTEGER,
             measurement_payload TEXT,
-            mac_share_mw INTEGER,
-            usb_output_mw INTEGER,
             FOREIGN KEY (battery_id) REFERENCES batteries(battery_id),
             FOREIGN KEY (battery_state_id) REFERENCES battery_states(battery_state_id),
             FOREIGN KEY (adapter_id) REFERENCES adapters(adapter_id),
@@ -127,9 +125,6 @@ enum HistorySchema {
             first_sample_ts INTEGER,
             first_is_charging INTEGER,
             last_is_charging INTEGER,
-            mac_share_sum_mw INTEGER,
-            usb_output_sum_mw INTEGER,
-            power_split_count INTEGER,
             PRIMARY KEY (bucket_start, bucket_seconds)
         );
         """,
@@ -138,6 +133,23 @@ enum HistorySchema {
         ON history_rollups(bucket_start);
         """,
     ]
+
+    /// The saved USB output in SQL. An unreadable payload has none here, so it
+    /// cannot stop a chart or a save. Loading that sample still fails.
+    static let usbOutputW = """
+        CASE WHEN json_valid(measurement_payload)
+             THEN json_extract(measurement_payload, '$.usbOutputW') END
+        """
+
+    /// Lets charts average USB output without parsing every payload. It holds
+    /// nothing that cannot be rebuilt, and SQLite keeps it current even when an
+    /// older build writes, so it does not raise the schema version. A higher
+    /// version would lock older builds out of the history.
+    static let usbOutputIndex = """
+        CREATE INDEX IF NOT EXISTS telemetry_samples_usb_output_idx
+        ON telemetry_samples(ts, system_load_mw, \(usbOutputW))
+        WHERE \(usbOutputW) IS NOT NULL;
+        """
 
     /// Older prerelease databases did not set `user_version`, so migrations
     /// are guarded by actual column presence rather than only a version number.
@@ -179,13 +191,7 @@ enum HistorySchema {
             ADD COLUMN charge_sessions INTEGER;
             """
         ),
-    ] + ["mac_share_mw", "usb_output_mw"].map { column in
-        ColumnMigration(
-            table: "telemetry_samples",
-            column: column,
-            sql: "ALTER TABLE telemetry_samples ADD COLUMN \(column) INTEGER;"
-        )
-    } + rollupStatisticsColumns.map { column in
+    ] + rollupStatisticsColumns.map { column in
         ColumnMigration(
             table: "history_rollups",
             column: column,
@@ -206,10 +212,6 @@ enum HistorySchema {
         "first_sample_ts",
         "first_is_charging",
         "last_is_charging",
-        // Version 6. No USB output can be inferred for pre-upgrade samples.
-        "mac_share_sum_mw",
-        "usb_output_sum_mw",
-        "power_split_count",
     ]
 }
 

@@ -30,8 +30,8 @@ protocol HistoryStoring: Sendable {
 }
 
 extension HistoryStoring {
-    /// Capture the aggregate before removing live-only fields. Exporters
-    /// receive only the stripped snapshot, never the per-port observations.
+    /// Takes the USB total before the live-only port readings are dropped.
+    /// Exports receive only the stripped snapshot.
     func append(_ snapshot: TelemetrySnapshot) async throws {
         try await append(record: StoredTelemetrySample(capturing: snapshot))
     }
@@ -107,15 +107,14 @@ struct RecentPowerSample: Equatable, Sendable, Identifiable {
 }
 
 extension RecentPowerSample {
-    /// The system series remains the original total, including USB.
-    /// Only a recorded pair can populate the separate series.
+    /// `systemW` includes USB output. The split needs a known USB total.
     init(snapshot: TelemetrySnapshot) {
         let readings = PowerFlowReadings(snapshot: snapshot)
         self.init(
             date: snapshot.timestamp,
             inputW: snapshot.externalConnected ? readings.inputPower?.watts : 0,
             systemW: readings.systemPower?.watts,
-            powerSplit: RecordedPowerSplit(snapshot: snapshot, readings: readings)
+            powerSplit: RecordedPowerSplit(snapshot: snapshot)
         )
         id = .snapshot(snapshot.id)
     }

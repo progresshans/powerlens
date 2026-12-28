@@ -7,7 +7,7 @@ struct PowerSplitSeriesTests {
     private let start = Date(timeIntervalSince1970: 1_728_000_000)
     private func recent(_ offset: Double, _ mac: Double?) -> RecentPowerSample {
         .init(date: start.addingTimeInterval(offset), inputW: 19, systemW: 24,
-              powerSplit: RecordedPowerSplit(macW: mac, usbW: 2))
+              powerSplit: RecordedPowerSplit(systemW: mac.map { $0 + 2 }, usbW: 2))
     }
 
     @Test
@@ -38,19 +38,21 @@ struct PowerSplitSeriesTests {
     }
 
     @Test
-    func historyUsesEachBucketsOwnWidthAndPairedCount() {
-        func bucket(_ offset: Int, _ span: Int, _ mac: Double, _ paired: Int) -> AggregatedTelemetryPoint {
+    func historyWeighsBucketsByTheirSamplesAndBreaksWhereOneIsMissing() {
+        func bucket(_ offset: Int, _ mac: Double?, _ samples: Int) -> AggregatedTelemetryPoint {
             .init(bucketStart: start.addingTimeInterval(Double(offset)), avgBatteryLevel: nil, minBatteryLevel: nil,
                   maxBatteryLevel: nil, avgAdapterInputPowerW: nil, avgSystemLoadW: 30, maxSystemLoadW: nil,
                   avgBatteryPowerW: nil, avgTemperatureC: nil, maxTemperatureC: nil, sampleCount: 10,
-                  powerSplit: RecordedPowerSplit(macW: mac, usbW: 1, sampleCount: paired), bucketSeconds: span)
+                  powerSplit: RecordedPowerSplit(systemW: mac.map { $0 + 1 }, usbW: 1, sampleCount: samples))
         }
+        // A long-term summary without a split comes first, and one bucket is absent.
         let series = PowerSplitSeries(buckets: [
-            bucket(0, 3600, 12, 3), bucket(3600, 300, 4, 1), bucket(4200, 300, 10, 2),
-        ])
+            bucket(-86_400, nil, 1), bucket(40, 12, 3), bucket(300, 4, 1), bucket(900, 10, 2),
+        ], bucketSeconds: 300)
         #expect(series.points.map(\.segment) == [1, 1, 2])
+        #expect(series.points.map(\.isIsolated) == [false, false, true])
         #expect(series.macAverageW == 10)
-        #expect(series.domain == start...start.addingTimeInterval(4200))
+        #expect(series.domain == start.addingTimeInterval(-86_400)...start.addingTimeInterval(900))
     }
 
     @Test @MainActor
