@@ -224,6 +224,86 @@ struct ChargingDecisionTests {
         }
     }
 
+    /// The parts of the interface that flip when an explanation comes and goes.
+    private func shown(_ live: LiveTelemetryState) throws -> [String] {
+        let presentation = try #require(live.presentation)
+        return [presentation.status.title, presentation.status.capsuleTitle, live.menuBar.symbolName,
+                presentation.chargingExplanation?.title ?? "no explanation"]
+    }
+
+    @Test(arguments: [ChargingDecision.State.manualLimit(.paused), .optimized(.paused), .optimizedLimit(.paused)])
+    func aBriefLoadSpikeLeavesAReportedPauseInPlace(state: ChargingDecision.State) throws {
+        var tracker = PowerStateTracker()
+        var live = LiveTelemetryState()
+        var steady: [String] = []
+        for i in 0...20 {
+            let spike = i == 10 || i == 11
+            let s = sample(i * 3, state, level: 90, input: 11.7, battery: spike ? 5.6 : 0, limit: 85)
+            live.accept(.init(snapshot: s, activeEngine: .livePrecision), resolvedState: tracker.resolve(s), attemptedAt: s.timestamp)
+            if i == 0 { steady = try shown(live) }
+            #expect(try shown(live) == steady)
+            #expect(live.presentation?.chargingExplanation != nil)
+            #expect(!live.menuBar.powerWarning)
+            // The assist is still named, without replacing the explanation.
+            #expect(live.resolvedState?.powerDeliveryState == (spike ? .transientBatteryAssist : .normal))
+            let key = state == .optimized(.paused)
+                ? "status.subheadline.optimizedCharging.transientAssist" : "status.subheadline.manualLimit.transientAssist"
+            #expect((live.presentation?.status.subtitle == L10n.text(key)) == spike)
+        }
+    }
+
+    @Test
+    func oneCalmReadingDoesNotEndAReportedDischarge() throws {
+        var tracker = PowerStateTracker()
+        var live = LiveTelemetryState()
+        var steady: [String] = []
+        for i in 0...20 {
+            let s = sample(i * 3, .optimized(.discharging), battery: i == 10 ? 0 : 6.2)
+            live.accept(.init(snapshot: s, activeEngine: .livePrecision), resolvedState: tracker.resolve(s), attemptedAt: s.timestamp)
+            if i == 0 { steady = try shown(live) }
+            #expect(try shown(live) == steady)
+            #expect(live.resolvedState?.powerDeliveryState == .normal)
+        }
+    }
+
+    @Test
+    func aLastingShortfallStillWarnsOnTimeDuringAReportedPause() {
+        var tracker = PowerStateTracker()
+        for second in stride(from: 0, through: 60, by: 3) {
+            let assisting = second >= 30
+            let state = tracker.resolve(sample(second, .manualLimit(.paused), level: 90,
+                                               input: 25, battery: assisting ? 13 : 0))
+            // Fifteen seconds, the same as without a reported action.
+            #expect((state.powerDeliveryState == .sustainedShortfall) == (second >= 45))
+            #expect((state.externalPowerState == .holding) == (second < 45))
+        }
+    }
+
+    @Test(arguments: [ObservedChargingPolicyStatus.manualLimit(targetPercent: 90), .optimizedCharging, .inactive])
+    func aBatteryThatKeepsChargingEndsAReportedPause(policy: ObservedChargingPolicyStatus) {
+        var tracker = PowerStateTracker()
+        for second in stride(from: 0, through: 60, by: 3) {
+            let charging = second >= 30
+            let state = tracker.resolve(sample(second, .optimized(.paused), policy: policy, level: 85,
+                                               input: 30, battery: charging ? -12 : 0))
+            // Never stuck, also without a configured limit to fall back to.
+            #expect((state.managedChargingState?.explainsChargingDecision == true) == (second < 36))
+            #expect(state.externalPowerState == (second < 36 ? .holding : .charging))
+        }
+    }
+
+    @Test
+    func aNewReportReplacesTheOldOneAtOnceEvenDuringASpike() {
+        for next in [ChargingDecision.State.notEngaged, .primed, .userOverride, .manualLimit(.charging)] {
+            var tracker = PowerStateTracker()
+            for second in stride(from: 0, through: 30, by: 3) {
+                _ = tracker.resolve(sample(second, .manualLimit(.paused), level: 90, input: 20, battery: second == 30 ? 5.6 : 0))
+            }
+            let changed = tracker.resolve(sample(33, next, level: 90, input: 20, battery: 5.6))
+            #expect(changed.managedChargingState == .limitConfigured(targetPercent: 90))
+        }
+    }
+
     @Test
     func completionCannotCarryAcrossAnActionChange() throws {
         let paused = sample(0, .optimized(.paused), input: 8, battery: 0, completion: start.addingTimeInterval(7200))

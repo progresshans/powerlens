@@ -120,7 +120,7 @@
 "status.manualLimit.holding" = "Holding at the %@ Charge Limit";
 "status.manualLimit.active" = "%@ Charge Limit Set";
 "status.optimizedCharging.active" = "Optimized Battery Charging Active";
-"status.optimizedCharging.holding" = "Optimized Battery Charging is on hold";
+"status.optimizedCharging.holding" = "Charging Paused by Optimized Battery Charging";
 "status.optimizedCharging.discharging" = "Charging Delayed, Running on Battery";
 
 "decision.paused.level" = "Charging paused at %@";

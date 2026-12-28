@@ -164,11 +164,13 @@ struct PowerStateTracker: Sendable {
         // Stabilize the policy explanation before evaluating delivery. This
         // keeps `updateDeliveryState` as the single owner of delivery-state
         // transitions, including both confirmation and recovery hysteresis.
-        if decision != nil {
-            // A direct report is already a decision, not a candidate inferred
-            // from a run of samples. Stop using it as soon as macOS changes it.
-            stableManagedState = instantaneousManagedState
-            clearManagedCandidate()
+        if let decision {
+            updateReportedState(
+                candidate: instantaneousManagedState,
+                action: decision.state,
+                flow: flow,
+                at: timestamp
+            )
         } else {
             if case .reported = stableManagedState { stableManagedState = nil }
             updateManagedState(
@@ -543,20 +545,61 @@ struct PowerStateTracker: Sendable {
             return
         }
 
+        settle(
+            on: candidate,
+            after: confirmationDuration(
+                for: candidate,
+                previousStableState: stableManagedState
+            ),
+            at: timestamp
+        )
+    }
+
+    /// macOS reports its action directly, so a change in it needs no
+    /// confirmation. While the same pause or discharge is still reported, a
+    /// flow that briefly disagrees does not hide it. A short load spike would
+    /// otherwise flip the headline and the menu bar icon, and flip them back.
+    private mutating func updateReportedState(
+        candidate: ManagedChargingState?,
+        action: ChargingDecision.State,
+        flow: BatteryFlowEvidence,
+        at timestamp: Date
+    ) {
+        var requiredDuration: TimeInterval = 0
+        if case let .reported(previousAction, _) = stableManagedState,
+           previousAction == action {
+            requiredDuration = confirmationDuration(
+                for: candidate,
+                previousStableState: stableManagedState
+            )
+            if flow == .charging {
+                // Charging ends an inferred pause this soon as well.
+                requiredDuration = min(
+                    requiredDuration,
+                    configuration.recoveryConfirmation
+                )
+            }
+        }
+        settle(on: candidate, after: requiredDuration, at: timestamp)
+    }
+
+    private mutating func settle(
+        on candidate: ManagedChargingState?,
+        after requiredDuration: TimeInterval,
+        at timestamp: Date
+    ) {
         if candidate == stableManagedState {
             clearManagedCandidate()
             return
         }
 
-        if managedCandidate != candidate {
+        // Without a configured limit, a reported action ends in nil. Time that
+        // wait too, or the old explanation would never leave.
+        if managedCandidateSince == nil || managedCandidate != candidate {
             managedCandidate = candidate
             managedCandidateSince = timestamp
         }
 
-        let requiredDuration = confirmationDuration(
-            for: candidate,
-            previousStableState: stableManagedState
-        )
         guard let managedCandidateSince,
               elapsed(from: managedCandidateSince, to: timestamp)
                 >= requiredDuration else {

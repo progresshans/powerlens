@@ -83,11 +83,12 @@ extension TelemetrySnapshot {
         }
         if resolvedState?.powerDeliveryState == .transientBatteryAssist {
             switch managedState {
-            case .holdingAtLimit:
+            case .holdingAtLimit, .reported(.manualLimit(.paused), _),
+                 .reported(.optimizedLimit(.paused), _):
                 return L10n.text(
                     "status.subheadline.manualLimit.transientAssist"
                 )
-            case .optimizedHold:
+            case .optimizedHold, .reported(.optimized(.paused), _):
                 return L10n.text(
                     "status.subheadline.optimizedCharging.transientAssist"
                 )

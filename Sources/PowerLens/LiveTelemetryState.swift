@@ -110,8 +110,7 @@ struct LivePowerPresentation {
         status = isAwaitingSource ? .sourceTransition
             : PowerStatusPresentation(snapshot: snapshot, resolvedState: resolvedState, readings: readings)
         if !isAwaitingSource, resolvedState?.managedChargingState?.explainsChargingDecision == true,
-           resolvedState?.powerDeliveryState != .sustainedShortfall,
-           resolvedState?.powerDeliveryState != .transientBatteryAssist {
+           resolvedState?.powerDeliveryState != .sustainedShortfall {
             chargingExplanation = status
         } else {
             chargingExplanation = nil
