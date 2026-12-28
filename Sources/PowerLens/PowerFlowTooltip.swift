@@ -79,14 +79,15 @@ enum PowerFlowTooltip {
         let measuring = (snapshot.pendingPortOutputs ?? []).map {
             L10n.tr("ui.flow.tooltip.portMeasuring", L10n.tr("ui.flow.tooltip.portNamed", String($0.portIndex), $0.deviceName))
         }
+        let isPartial = readings.macPower?.bound != nil
         guard let outputs = snapshot.portPowerOutputs, !outputs.isEmpty else {
+            if isPartial { return [L10n.text("flow.note.partialUSB")] }
             return measuring.isEmpty ? [] : measuring + [L10n.text("ui.flow.tooltip.portTiming")]
         }
         var lines: [String] = []
         if let split = readings.deviceSplit, let system = readings.systemPower {
             if split.isPartial {
                 lines.append(split.summary())
-                lines.append(L10n.text("flow.note.partialUSB"))
             } else {
                 lines.append(L10n.tr(
                     "ui.flow.tooltip.devicesSplit",
@@ -101,6 +102,7 @@ enum PowerFlowTooltip {
         } else if let totalW = readings.rejectedDeviceTotalW {
             lines.append(L10n.tr("ui.flow.tooltip.devicesNotSplit", rawPower(totalW, formatter: formatter)))
         }
+        if isPartial { lines.append(L10n.text("flow.note.partialUSB")) }
         for output in outputs {
             let port = output.portIndex.map(String.init) ?? L10n.text("common.none")
             lines.append(L10n.tr(

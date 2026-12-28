@@ -1,7 +1,9 @@
 import Foundation
 
 enum USBPowerCoverage: String, Codable, Sendable {
-    case complete, partial, scanFailed
+    /// `unverified` means that nothing is known to be attached, but the power
+    /// report cannot confirm it. The live view then has no device to explain.
+    case complete, partial, unverified, scanFailed
 
     init(scan: USBConnectionScan?, report: PortPowerReport, reportedPorts: Set<Int>) {
         guard let scan else {
@@ -10,8 +12,13 @@ enum USBPowerCoverage: String, Codable, Sendable {
         }
         // A power-only attachment is invisible until its first report, which
         // can take about a minute. Count it even without a registry entry.
-        self = report.isComplete && !scan.hasUnmappedDevices && scan.ports.keys.allSatisfy(reportedPorts.contains)
-            ? .complete : .partial
+        if report.isComplete, !scan.hasUnmappedDevices, scan.ports.keys.allSatisfy(reportedPorts.contains) {
+            self = .complete
+        } else if scan.ports.isEmpty, !scan.hasUnmappedDevices, !report.samples.contains(where: { $0.watts > 0 }) {
+            self = .unverified
+        } else {
+            self = .partial
+        }
     }
 }
 

@@ -5,7 +5,7 @@ import Testing
 struct USBPowerBoundsTests {
     private func sample(
         total: Double = 24.3, outputs: [Double] = [7.8], pending: Bool = true,
-        battery: Double = 0, connected: Bool = true
+        battery: Double = 0, connected: Bool = true, coverage: USBPowerCoverage? = nil
     ) -> TelemetrySnapshot {
         makeTelemetrySnapshot(
             powerSource: connected ? .ac : .battery, isCharging: battery < 0, externalConnected: connected,
@@ -14,7 +14,8 @@ struct USBPowerBoundsTests {
             portPowerOutputs: outputs.enumerated().map { index, watts in
                 .init(portIndex: index + 1, watts: watts, voltageV: nil, currentA: nil, allocatedW: nil)
             },
-            pendingPortOutputs: pending ? [.init(portIndex: 4, deviceName: "Hub")] : []
+            pendingPortOutputs: pending ? [.init(portIndex: 4, deviceName: "Hub")] : [],
+            usbPowerCoverage: coverage
         )
     }
 
@@ -73,23 +74,69 @@ struct USBPowerBoundsTests {
     }
 
     @Test
-    func displayBoundsLeaveTheMenuBarAndBalancedRibbonWeightsAlone() {
+    func displayBoundsLeaveTheBalancedRibbonWeightsAlone() {
         let s = sample(total: 24.24, outputs: [2.651, 2.489])
         let complete = sample(total: 24.24, outputs: [2.651, 2.489], pending: false)
         let graph = PowerFlowGraph(model: .init(snapshot: s))
         let previous = PowerFlowGraph(model: .init(snapshot: complete))
-        #expect(s.menuBarTitle == complete.menuBarTitle)
         #expect(graph.links == previous.links)
         #expect(graph.structure == previous.structure)
         #expect(graph.destinations.map(\.value) == ["≤\u{2009}19.1W", "≥\u{2009}5.1W"])
         #expect(previous.destinations.map(\.value) == ["19.0W", "5.2W"])
+        #expect(s.menuBarTitle == "80% · 19.1W")
+        #expect(complete.menuBarTitle == "80% · 19.0W")
+    }
+
+    @Test(arguments: [USBPowerCoverage.complete, .partial, .unverified, .scanFailed])
+    func theMenuBarRepeatsTheDiagramsNumberForTheMac(coverage: USBPowerCoverage) throws {
+        for total in stride(from: 6.0, through: 30, by: 0.537) {
+            for outputs in [[], [0.03], [0.076], [0.1], [2.651, 2.489]] as [[Double]] {
+                for pending in [false, true] {
+                    let s = sample(total: total, outputs: outputs, pending: pending, coverage: coverage)
+                    let mac = try #require(PowerFlowGraph(model: .init(snapshot: s)).destinations.first?.value)
+                    #expect(s.menuBarTitle == "80% · " + mac.replacingOccurrences(of: "≤\u{2009}", with: ""))
+                }
+            }
+        }
+    }
+
+    /// A hub that reports nothing, alone or beside a device that draws less
+    /// than the display can show.
+    @MainActor
+    @Test(arguments: [[], [0.076]] as [[Double]])
+    func anUnmeasuredDeviceStillLimitsTheMac(outputs: [Double]) throws {
+        let note = L10n.text("flow.note.partialUSB")
+        for connected in [true, false] {
+            let s = sample(outputs: outputs, pending: false, battery: connected ? 0 : 24.3,
+                           connected: connected, coverage: .partial)
+            let live = LivePowerPresentation(snapshot: s, resolvedState: nil, diagnostics: [], isAwaitingSource: false)
+            #expect(live.graph.destinations.map(\.value) == ["≤\u{2009}24.3W"])
+            #expect(live.graph.sources.map(\.value) == ["24.3W"])
+            #expect(live.graph.hasPartialUSB)
+            #expect(live.macPower?.formatted == "≤\u{2009}24.3W")
+            #expect(live.tooltip.components(separatedBy: note).count == 2)
+            let spoken = PowerFlowRibbonDiagram(graph: live.graph, style: .compact).accessibilityText
+            #expect(spoken.contains(L10n.tr("flow.value.atMost", "24.3W")) && spoken.contains(note))
+            #expect(s.recordedUSBOutputW == nil)
+            if !connected {
+                #expect(live.status.subtitle == L10n.tr("status.subtitle.macUsing", L10n.tr("flow.value.atMost", "24.3W")))
+            }
+        }
+        let charging = LivePowerPresentation(
+            snapshot: sample(outputs: outputs, pending: false, battery: -10, coverage: .partial),
+            resolvedState: nil, diagnostics: [], isAwaitingSource: false
+        )
+        #expect(charging.graph.destinations.map(\.value) == ["≤\u{2009}24.3W", "10.0W"])
+        #expect(charging.status.subtitle == L10n.tr("status.subtitle.chargingPartial", "≤\u{2009}24.3W", "10.0W"))
+        #expect(charging.status.spokenSubtitle
+            == L10n.tr("status.subtitle.chargingPartial", L10n.tr("flow.value.atMost", "24.3W"), "10.0W"))
     }
 
     @Test
     func aMissingOrRejectedSplitCannotInventANumericUSBMinimum() {
         for outputs in [[], [0.01], [0.06], [24.3], [26]] as [[Double]] {
             let s = sample(outputs: outputs)
-            #expect(s.menuBarTitle == sample(outputs: outputs, pending: false).menuBarTitle)
+            #expect(s.menuBarTitle == "80% · 24.3W")
             let graph = PowerFlowGraph(model: .init(snapshot: s))
             #expect(graph.destinations.map(\.value) == ["24.3W", L10n.text("flow.value.measuring")])
             #expect(!PowerFlowTooltip.text(snapshot: s).contains(L10n.text("flow.note.partialUSB")))

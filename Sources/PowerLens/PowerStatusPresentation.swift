@@ -45,7 +45,7 @@ struct PowerStatusPresentation: Equatable, Sendable {
                 subtitle = split.summary()
                 spokenSubtitle = split.summary(spoken: true)
             } else if let macPower {
-                subtitle = L10n.tr("status.subtitle.macUsing", macPower.formatted)
+                subtitle = L10n.tr("status.subtitle.macUsing", macPower.spoken)
             } else {
                 subtitle = snapshot.statusSubheadline(resolvedState: resolvedState)
             }
@@ -102,6 +102,10 @@ struct PowerStatusPresentation: Equatable, Sendable {
                     if split.isPartial {
                         spokenSubtitle = split.summary(charging: battery.formatted, spoken: true)
                     }
+                } else if macPower.bound != nil {
+                    let key = "status.subtitle.chargingPartial"
+                    subtitle = L10n.tr(key, macPower.formatted, battery.formatted)
+                    spokenSubtitle = L10n.tr(key, macPower.spoken, battery.formatted)
                 } else {
                     subtitle = L10n.tr("status.subtitle.chargingSplit", macPower.formatted, battery.formatted)
                 }

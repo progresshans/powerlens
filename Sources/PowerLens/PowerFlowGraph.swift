@@ -25,7 +25,7 @@ struct PowerFlowGraph: Equatable, Sendable {
         let bound: DisplayedPowerMeasurement.Bound?
     }
 
-    var hasPartialUSB: Bool { destinations.contains { $0.endpoint == .devices && $0.bound != nil } }
+    var hasPartialUSB: Bool { destinations.contains { $0.bound != nil } }
 
     struct Link: Equatable, Sendable {
         let from: Endpoint

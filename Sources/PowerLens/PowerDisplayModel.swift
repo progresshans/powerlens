@@ -384,7 +384,7 @@ extension TelemetrySnapshot {
         return managedChargingHeadline(for: managedState) != nil
     }
 
-    /// The menu bar uses the balanced value without the live diagram's bounds.
+    /// The Mac's number from the live diagram, without the sign for a limit.
     var primaryDisplayedPower: DisplayedPowerMeasurement? {
         PowerFlowReadings(snapshot: self).menuBarPower
     }

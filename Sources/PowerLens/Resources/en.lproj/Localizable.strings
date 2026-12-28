@@ -390,6 +390,7 @@
 "status.title.charging" = "Charging the battery";
 "status.subtitle.chargingSplit" = "%@ goes to your Mac and %@ into the battery";
 "status.subtitle.chargingWithDevices" = "Mac %@ · USB %@ · Battery %@";
+"status.subtitle.chargingPartial" = "Mac %@ · Battery %@";
 "status.title.holding" = "The charger is enough";
 "status.subtitle.holding" = "The battery is resting at %@";
 "status.title.sourceTransition" = "Power source changed";

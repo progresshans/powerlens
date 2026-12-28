@@ -390,6 +390,7 @@
 "status.title.charging" = "배터리를 충전하고 있어요";
 "status.subtitle.chargingSplit" = "Mac에 %@를 쓰고, 남은 %@로 채우고 있어요";
 "status.subtitle.chargingWithDevices" = "Mac %@ · USB %@ · 배터리 %@";
+"status.subtitle.chargingPartial" = "Mac %@ · 배터리 %@";
 "status.title.holding" = "충전기만으로 충분해요";
 "status.subtitle.holding" = "배터리는 쓰지 않고 %@를 그대로 지키고 있어요";
 "status.title.sourceTransition" = "전원 연결이 바뀌었어요";

@@ -251,6 +251,38 @@ struct USBPowerTelemetryTests {
     }
 
     @Test
+    func onlyAnAttachedDeviceWithoutAReadingLimitsTheMac() throws {
+        let io = Platform()
+        // A new reader treats every device as already attached at launch.
+        func shown() throws -> (mac: String?, partial: Bool, saved: Double?) {
+            let s = try LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC()).readSnapshot()
+            let graph = PowerFlowGraph(model: .init(snapshot: s))
+            return (graph.destinations.first?.value, graph.hasPartialUSB, s.recordedUSBOutputW)
+        }
+        // Nothing is attached, so an unreadable report has no device to explain.
+        for records in ["malformed", [["Watts": 0]], [["PortIndex": 1, "Watts": -1]]] as [Any] {
+            io.records = records
+            let empty = try shown()
+            #expect(empty.mac == "20.0W" && !empty.partial && empty.saved == nil)
+        }
+        let phone = ["PortIndex": 3, "Watts": 76]
+        io.devices = [2: .init(devices: [1: "Hub"])]
+        for records in [nil, [phone]] as [Any?] {
+            io.records = records
+            let hub = try shown()
+            #expect(hub.mac == "≤\u{2009}20.0W" && hub.partial && hub.saved == nil)
+        }
+        io.scan = .init(hasUnmappedDevices: true)
+        io.records = nil
+        let tunneled = try shown()
+        #expect(tunneled.mac == "≤\u{2009}20.0W" && tunneled.partial && tunneled.saved == nil)
+        io.scan = .init(ports: [3: .init(devices: [2: "Phone"])])
+        io.records = [phone]
+        let measured = try shown()
+        #expect(measured.mac == "19.9W" && !measured.partial && measured.saved == 0.076)
+    }
+
+    @Test
     func aFailedPortWalkIsDifferentFromAnEmptyBus() throws {
         let io = Platform()
         let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())

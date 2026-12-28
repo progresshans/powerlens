@@ -86,11 +86,25 @@ struct PowerFlowReadings: Equatable, Sendable {
     let systemPower: DisplayedPowerMeasurement?
     let systemPowerSource: PowerFlowSystemPowerSource
     let deviceSplit: PowerFlowDeviceSplit?
-    /// The compact menu bar title keeps its existing balanced reading.
-    let menuBarPower: DisplayedPowerMeasurement?
+    /// An attached device has no reading and nothing can be separated, so the
+    /// system total is only an upper limit for the Mac. While a new device is
+    /// still being measured, its own row says so instead.
+    private let includesUnmeasuredUSB: Bool
     /// A nonzero output that could not be reconciled with the system anchor.
     let rejectedDeviceTotalW: Double?
-    var macPower: DisplayedPowerMeasurement? { deviceSplit?.mac ?? systemPower }
+    var macPower: DisplayedPowerMeasurement? {
+        if let deviceSplit { return deviceSplit.mac }
+        guard includesUnmeasuredUSB, var total = systemPower else { return systemPower }
+        // Keep the displayed total, so it still matches the power coming in.
+        total.bound = .atMost(total.watts)
+        return total
+    }
+    /// The menu bar has no room for the sign. It repeats the Mac's number from
+    /// the diagram, so the two never disagree.
+    var menuBarPower: DisplayedPowerMeasurement? {
+        guard let macPower, case let .atMost(watts) = macPower.bound else { return macPower }
+        return DisplayedPowerMeasurement(watts: watts, isApproximate: macPower.isApproximate)
+    }
     var hasTwoSupplies: Bool {
         state == .underpowered && (inputPower?.watts ?? 0) > 0 && (batteryPower?.watts ?? 0) > 0
     }
@@ -281,8 +295,9 @@ struct PowerFlowReadings: Equatable, Sendable {
             unroundedSystemW: unroundedSystemW
         )
         rejectedDeviceTotalW = rejected
-        menuBarPower = balancedSplit?.mac ?? selectedSystem
         deviceSplit = balancedSplit?.forDisplay(snapshot: snapshot, systemW: unroundedSystemW)
+        includesUnmeasuredUSB = deviceSplit == nil && snapshot.usbPowerCoverage == .partial
+            && snapshot.pendingPortOutputs?.isEmpty != false
     }
 
     private static func splitDevices(
