@@ -172,11 +172,12 @@ struct ChargingDecisionTests {
                 #expect(state.headline(level: nil) == nil)
                 continue
             }
-            let input = phase == .discharging ? 0.2 : 20
+            let input = phase == .discharging ? 0.1 : 20
+            let level = phase == .discharging ? 95.0 : 82.0
             let battery = phase == .charging ? -11.0 : (phase == .discharging ? 8.0 : 0)
-            let live = settled { sample($0, state, input: input, battery: battery, limit: 85) }
+            let live = settled { sample($0, state, level: level, input: input, battery: battery, limit: 85) }
             let presentation = try #require(live.presentation)
-            #expect(presentation.status.title == state.headline(level: 82))
+            #expect(presentation.status.title == state.headline(level: level))
             #expect(presentation.chargingExplanation == presentation.status)
             #expect(!presentation.status.subtitle.isEmpty)
             #expect(!live.menuBar.powerWarning)

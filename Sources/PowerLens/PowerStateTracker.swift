@@ -487,23 +487,19 @@ struct PowerStateTracker: Sendable {
             return
         }
 
+        // A lone idle sample must not restart a pending confirmation. Use
+        // the same recovery window as an already confirmed shortfall.
+        if deliveryState == .sustainedShortfall || (managedDischargeContext && assistSince != nil) {
+            let since = recoverySince ?? timestamp
+            recoverySince = since
+            if elapsed(from: since, to: timestamp) < configuration.recoveryConfirmation {
+                if deliveryState != .sustainedShortfall { deliveryState = .normal }
+                return
+            }
+        }
         assistSince = nil
         shortfallEvidenceSince = nil
         uncertainSince = nil
-        if deliveryState == .sustainedShortfall {
-            if recoverySince == nil {
-                recoverySince = timestamp
-            }
-            if let recoverySince,
-               elapsed(from: recoverySince, to: timestamp)
-                    >= configuration.recoveryConfirmation {
-                deliveryState = .normal
-                self.recoverySince = nil
-                confirmedShortfall = nil
-            }
-            return
-        }
-
         recoverySince = nil
         deliveryState = .normal
         confirmedShortfall = nil
@@ -513,24 +509,10 @@ struct PowerStateTracker: Sendable {
         snapshot: TelemetrySnapshot,
         instantaneousState: ManagedChargingState?
     ) -> Bool {
-        let instantaneousReduction =
-            instantaneousState?.isManagedDischarge == true
-        let stabilizedReduction =
-            stableManagedState?.isManagedDischarge == true
-
-        let stabilizedOptimizedManagement: Bool
-        if case .optimizedActive = stableManagedState {
-            stabilizedOptimizedManagement = true
-        } else {
-            stabilizedOptimizedManagement = false
-        }
-
-        guard instantaneousReduction
-                || stabilizedReduction
-                || stabilizedOptimizedManagement else {
-            return false
-        }
-        return !snapshot.hasClearAdapterCapacityShortfall
+        guard snapshot.adapterMayBeResting, !snapshot.hasClearAdapterCapacityShortfall else { return false }
+        return instantaneousState?.isManagedDischarge == true
+            || stableManagedState?.isManagedDischarge == true
+            || stableManagedState == .optimizedActive
     }
 
     private mutating func updateManagedState(

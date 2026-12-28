@@ -400,16 +400,15 @@ extension TelemetrySnapshot {
         return deficit > 5
     }
 
-    /// The physical signature of macOS lowering the battery on purpose: the
-    /// adapter is connected but nearly idle, and the battery carries the Mac.
-    /// A charger that cannot keep up still delivers what it can, so its input
-    /// stays well above this. The input must be measured: an unknown input
-    /// cannot show that the adapter is idle.
+    /// An unreadable input does not contradict an independently observed
+    /// charging decision. Only a measured input can establish a physical idle.
+    var adapterMayBeResting: Bool {
+        externalConnected && (adapterInputPowerW.map { $0 <= PowerStateThresholds.idleAdapterInputW } ?? true)
+    }
+
+    /// The battery carries the Mac while measured adapter input is near zero.
     var isRunningFromBatteryWithIdleAdapter: Bool {
-        guard externalConnected,
-              let adapterInputPowerW,
-              adapterInputPowerW <= PowerStateThresholds.idleAdapterInputW,
-              let measuredBatteryDischargeW else {
+        guard adapterMayBeResting, let adapterInputPowerW, let measuredBatteryDischargeW else {
             return false
         }
 
@@ -512,7 +511,7 @@ extension TelemetrySnapshot {
             }
 
             if targetPercent < 100,
-               isBatteryDischargingForDisplay,
+               adapterMayBeResting, isBatteryDischargingForDisplay,
                let batteryLevel,
                batteryLevel > Double(targetPercent) {
                 return .reducingToLimit(targetPercent: targetPercent)
@@ -577,9 +576,8 @@ extension TelemetrySnapshot {
         }
     }
 
-    /// Action names describe OS intent, not electrical measurements. An
-    /// explicit action supersedes the old percentage and idle-input heuristic.
-    /// A contradictory flow or a saturated supply keeps ordinary diagnostics.
+    /// A named action can explain the measurements only while the input,
+    /// direction and the action's own goal remain consistent with it.
     private func reportedChargingState(_ decision: ChargingDecision) -> ManagedChargingState? {
         let limit = chargingPolicyStatus?.targetPercent.flatMap { (1...100).contains($0) ? $0 : nil }
         let neutral = limit.map { ManagedChargingState.limitConfigured(targetPercent: $0) }
@@ -593,8 +591,15 @@ extension TelemetrySnapshot {
             // independently excuse a power deficit.
             guard !isBatteryChargingForDisplay, !hasMaterialBatteryAssist else { return neutral }
         case .discharging:
-            guard batteryFlowEvidence == .discharging || batteryFlowEvidence == .unavailable
+            guard adapterMayBeResting,
+                  batteryFlowEvidence == .discharging || batteryFlowEvidence == .unavailable
             else { return neutral }
+            let goal: Int? = switch decision.state {
+            case .manualLimit: limit
+            case .optimizedLimit: decision.optimizedLimit
+            default: nil
+            }
+            if let goal, let batteryLevel, batteryLevel < Double(goal) { return neutral }
         }
 
         if case .optimizedLimit = decision.state {
@@ -604,8 +609,11 @@ extension TelemetrySnapshot {
     }
 
     var shouldSuppressPowerDeliveryWarnings: Bool {
-        isHoldingBatteryLevelCandidate
-            || (managedChargingState?.suppressesPowerDeliveryWarnings ?? false)
+        let managed = managedChargingState
+        if managed == .optimizedActive {
+            return adapterMayBeResting && !hasClearAdapterCapacityShortfall
+        }
+        return isHoldingBatteryLevelCandidate || managed?.suppressesPowerDeliveryWarnings == true
     }
 }
 
@@ -620,7 +628,7 @@ private enum PowerStateThresholds {
     /// tolerance covers readings that dip just below while it holds there.
     static let optimizedChargingFloorPercent = 79.0
     static let adapterSaturationRatio = 0.8
-    static let idleAdapterInputW = 1.0
+    static let idleAdapterInputW = 2.0
     static let clearPowerDeficitW = 5.0
     static let lowInputDeficitW = 2.5
     static let holdBatteryPowerToleranceW = 4.0
