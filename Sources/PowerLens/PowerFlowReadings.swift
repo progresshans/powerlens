@@ -280,7 +280,8 @@ struct PowerFlowReadings: Equatable, Sendable {
         return (split, nil)
     }
 
-    private static func ticks(_ watts: Double) -> Double {
+    /// A tick is one tenth of a watt in the diagram and warning text.
+    static func ticks(_ watts: Double) -> Double {
         (watts * 10).rounded(.toNearestOrEven)
     }
 
@@ -301,7 +302,7 @@ struct PowerFlowReadings: Equatable, Sendable {
               (watts * 10).isFinite else {
             return nil
         }
-        let rounded = (watts * 10).rounded(.toNearestOrEven) / 10
+        let rounded = ticks(watts) / 10
         return DisplayedPowerMeasurement(
             watts: rounded == 0 ? 0 : rounded,
             isApproximate: isApproximate

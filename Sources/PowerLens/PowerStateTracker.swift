@@ -44,13 +44,19 @@ struct ConfirmedPowerDeliveryShortfall: Equatable, Sendable {
                   let split = flow.deviceSplit, let input = flow.inputPower else { return nil }
 
             watts = split.devices.watts
-            // The measured gap and the displayed flow have to agree. A tiny
-            // difference lost to rounding is not enough to suggest a change.
-            let observedOutputW = ports.reduce(0) { $0 + $1.watts }
-            let displayedDeficitW = (deficitW * 10).rounded(.toNearestOrEven) / 10
+            // Compare at sensor precision first. The warning prints input and
+            // load separately, which can produce a different gap than the badge.
+            guard let rawInput = snapshot.adapterInputPowerW, let total = snapshot.systemLoadW,
+                  let outputMW = Int(exactly: (ports.reduce(0) { $0 + $1.watts } * 1_000).rounded()),
+                  let deficitMW = Int(exactly: (deficitW * 1_000).rounded()) else {
+                suggestsSeparatePower = false
+                return
+            }
+            let ticks = PowerFlowReadings.ticks
+            let printedGap = ticks(total) - ticks(rawInput)
             suggestsSeparatePower = flow.hasTwoSupplies && flow.inputAdjustment == nil
                 && !snapshot.isRunningFromBatteryWithIdleAdapter
-                && observedOutputW > deficitW && watts > displayedDeficitW
+                && outputMW > deficitMW && ticks(watts) > max(printedGap, ticks(deficitW))
                 && split.mac.watts < input.watts
         }
     }

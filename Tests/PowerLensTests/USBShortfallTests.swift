@@ -39,6 +39,20 @@ struct USBShortfallTests {
         #expect(item.severity == .warning)
     }
 
+    @Test(arguments: [
+        (19.100, 24.240, [2.651, 2.489], "19.1W", "24.2W", "5.2W"),
+        (19.041, 24.359, [5.363], "19.0W", "24.4W", "5.4W"),
+    ])
+    func adviceRequiresStrictHeadroomInMilliwattsAndInThePrintedNumbers(
+        input: Double, total: Double, ports: [Double], printedInput: String, printedTotal: String, printedUSB: String
+    ) throws {
+        let snapshot = sample(ports, input: input, total: total, battery: total - input)
+        let warning = try #require(snapshot.diagnostics.first { $0.kind == .powerDeliveryShortfall })
+        #expect(warning.message == L10n.tr(
+            "diag.powerDeliveryShortfall.withUSB", printedInput, printedTotal, printedUSB
+        ))
+    }
+
     @Test
     func pendingMissingOrInconsistentOutputKeepsTheOriginalWarning() throws {
         for snapshot in [sample(nil), sample([]), sample([7.8], pending: true), sample([0.01]),
