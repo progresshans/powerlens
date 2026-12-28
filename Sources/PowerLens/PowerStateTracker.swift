@@ -11,6 +11,9 @@ struct ConfirmedPowerDeliveryShortfall: Equatable, Sendable {
     let deficitW: Double
     let adapterInputPowerW: Double
     let systemLoadW: Double
+    /// Retain just the aggregate from this observation. A later port reading
+    /// cannot explain the warning held during recovery.
+    let usbOutput: USBOutput?
 
     init?(snapshot: TelemetrySnapshot) {
         guard snapshot.hasCorroboratedPowerDeliveryShortfall,
@@ -23,6 +26,39 @@ struct ConfirmedPowerDeliveryShortfall: Equatable, Sendable {
         self.deficitW = deficitW
         self.adapterInputPowerW = adapterInputPowerW
         self.systemLoadW = systemLoadW
+
+        usbOutput = USBOutput(snapshot: snapshot, deficitW: deficitW)
+    }
+
+    /// Minute-averaged USB output can inform advice, never establish a cause
+    /// or change the shortfall threshold, confirmation or recovery timing.
+    struct USBOutput: Equatable, Sendable {
+        let watts: Double
+        let suggestsSeparatePower: Bool
+
+        init?(snapshot: TelemetrySnapshot, deficitW: Double) {
+            guard let ports = snapshot.portPowerOutputs, !ports.isEmpty,
+                  snapshot.pendingPortOutputs?.isEmpty != false else { return nil }
+            let flow = PowerFlowReadings(snapshot: snapshot)
+            guard flow.state == .underpowered, flow.systemPowerSource == .measured,
+                  let split = flow.deviceSplit, let input = flow.inputPower else { return nil }
+
+            watts = split.devices.watts
+            // Compare at sensor precision first. The warning prints input and
+            // load separately, which can produce a different gap than the badge.
+            guard let rawInput = snapshot.adapterInputPowerW, let total = snapshot.systemLoadW,
+                  let outputMW = Int(exactly: (ports.reduce(0) { $0 + $1.watts } * 1_000).rounded()),
+                  let deficitMW = Int(exactly: (deficitW * 1_000).rounded()) else {
+                suggestsSeparatePower = false
+                return
+            }
+            let ticks = PowerFlowReadings.ticks
+            let printedGap = ticks(total) - ticks(rawInput)
+            suggestsSeparatePower = flow.hasTwoSupplies && flow.inputAdjustment == nil
+                && !snapshot.isRunningFromBatteryWithIdleAdapter
+                && outputMW > deficitMW && ticks(watts) > max(printedGap, ticks(deficitW))
+                && split.mac.watts < input.watts
+        }
     }
 }
 

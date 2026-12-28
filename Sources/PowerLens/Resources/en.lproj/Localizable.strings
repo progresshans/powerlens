@@ -152,6 +152,8 @@
 "diag.manualLimit.above.message" = "The charge limit is still set, and the battery is currently above it. macOS battery management or a Charge to Full Now request can produce this state. PowerLens cannot determine the earlier cause or intended target percentage.";
 "diag.powerDeliveryShortfall.title" = "The battery is covering the difference";
 "diag.powerDeliveryShortfall.message" = "Input is %@. Total power use is %@.";
+"diag.powerDeliveryShortfall.withUSB" = "Input is %@. Total use of %@ includes about %@ for USB.";
+"diag.powerDeliveryShortfall.usbAdvice" = "Try powering USB devices separately.";
 "diag.temperatureHigh.title" = "Battery is hot";
 "diag.temperatureHigh.message" = "It’s %@ right now. Charging may slow down for a while.";
 "diag.temperatureWarm.title" = "Battery is warm";
