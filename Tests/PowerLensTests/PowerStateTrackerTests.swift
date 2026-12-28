@@ -57,7 +57,7 @@ struct PowerStateTrackerTests {
         let established = tracker.resolve(calmSnapshot(at: 12))
 
         let transient = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 15,
                 isCharging: true,
                 batteryLevel: 81,
@@ -169,28 +169,28 @@ struct PowerStateTrackerTests {
         var tracker = PowerStateTracker(configuration: configuration)
 
         let first = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 0,
                 batteryLevel: 90,
                 policy: .manualLimit(targetPercent: 80)
             )
         )
         _ = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 10,
                 batteryLevel: 90,
                 policy: .manualLimit(targetPercent: 80)
             )
         )
         let beforeBoundary = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 14,
                 batteryLevel: 90,
                 policy: .manualLimit(targetPercent: 80)
             )
         )
         let confirmed = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 15,
                 batteryLevel: 90,
                 policy: .manualLimit(targetPercent: 80)
@@ -222,42 +222,42 @@ struct PowerStateTrackerTests {
         )
 
         _ = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 0,
                 batteryLevel: Double(targetPercent + 2),
                 policy: policy
             )
         )
         let established = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 15,
                 batteryLevel: Double(targetPercent + 2),
                 policy: policy
             )
         )
         let onePercentAbove = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 18,
                 batteryLevel: Double(targetPercent + 1),
                 policy: policy
             )
         )
         let reachedTarget = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 21,
                 batteryLevel: Double(targetPercent),
                 policy: policy
             )
         )
         let settling = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 35,
                 batteryLevel: Double(targetPercent),
                 policy: policy
             )
         )
         let settledWithoutHold = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 36,
                 batteryLevel: Double(targetPercent),
                 policy: policy
@@ -292,10 +292,10 @@ struct PowerStateTrackerTests {
         var tracker = PowerStateTracker(configuration: configuration)
 
         _ = tracker.resolve(
-            assistSnapshot(at: 0, batteryLevel: 82)
+            reductionSnapshot(at: 0, batteryLevel: 82)
         )
         _ = tracker.resolve(
-            assistSnapshot(at: 15, batteryLevel: 82)
+            reductionSnapshot(at: 15, batteryLevel: 82)
         )
         let reachedTarget = tracker.resolve(
             calmSnapshot(at: 18, batteryLevel: 80)
@@ -404,7 +404,7 @@ struct PowerStateTrackerTests {
     }
 
     @Test
-    func optimizedActiveDoesNotBecomeAShortfallWithoutClearEvidence() {
+    func optimizedActiveDoesNotExcuseSustainedAssistWithAWorkingAdapter() {
         var tracker = PowerStateTracker(configuration: configuration)
         let policy = ObservedChargingPolicyStatus.optimizedCharging
 
@@ -415,14 +415,14 @@ struct PowerStateTrackerTests {
         let diagnostics = snapshot.diagnostics(resolvedState: resolved)
 
         #expect(resolved.managedChargingState == .optimizedActive)
-        #expect(resolved.powerDeliveryState == .normal)
-        #expect(resolved.confirmedShortfall == nil)
+        #expect(resolved.powerDeliveryState == .sustainedShortfall)
+        #expect(resolved.confirmedShortfall != nil)
         #expect(
             snapshot.statusHeadline(resolvedState: resolved)
-                == L10n.text("status.optimizedCharging.active")
+                == L10n.text("status.adapterBatteryAssist")
         )
         #expect(
-            !diagnostics.contains {
+            diagnostics.contains {
                 $0.kind == .powerDeliveryShortfall
             }
         )
@@ -813,7 +813,7 @@ struct PowerStateTrackerTests {
     }
 
     @Test
-    func optimizedManagementWinsAtItsConfirmationBoundary() {
+    func workingAdapterWarnsAtTheOptimizedConfirmationBoundary() {
         var tracker = PowerStateTracker(configuration: configuration)
         let policy = ObservedChargingPolicyStatus.optimizedCharging
 
@@ -835,8 +835,8 @@ struct PowerStateTrackerTests {
                 == .transientBatteryAssist
         )
         #expect(boundary.managedChargingState == .optimizedActive)
-        #expect(boundary.powerDeliveryState == .normal)
-        #expect(boundary.confirmedShortfall == nil)
+        #expect(boundary.powerDeliveryState == .sustainedShortfall)
+        #expect(boundary.confirmedShortfall != nil)
     }
 
     @Test
@@ -867,7 +867,7 @@ struct PowerStateTrackerTests {
     }
 
     @Test
-    func optimizedShortfallWaitsForConfirmedRecoveryWhenCapacityIsMissing() {
+    func aMissingRatingAloneCannotEndAnOptimizedShortfall() {
         var tracker = PowerStateTracker(configuration: configuration)
 
         func snapshot(
@@ -897,7 +897,7 @@ struct PowerStateTrackerTests {
         let beforeRecovery = tracker.resolve(
             snapshot(at: 23, adapterMaxPowerW: nil)
         )
-        let recovered = tracker.resolve(
+        let stillAssisting = tracker.resolve(
             snapshot(at: 24, adapterMaxPowerW: nil)
         )
 
@@ -912,8 +912,8 @@ struct PowerStateTrackerTests {
             firstUncertain.confirmedShortfall
                 == confirmed.confirmedShortfall
         )
-        #expect(recovered.powerDeliveryState == .normal)
-        #expect(recovered.confirmedShortfall == nil)
+        #expect(stillAssisting.powerDeliveryState == .sustainedShortfall)
+        #expect(stillAssisting.confirmedShortfall == confirmed.confirmedShortfall)
     }
 
     @Test
@@ -1299,13 +1299,21 @@ struct PowerStateTrackerTests {
         )
     }
 
+    private func reductionSnapshot(
+        at seconds: TimeInterval,
+        isCharging: Bool = false,
+        batteryLevel: Double,
+        policy: ObservedChargingPolicyStatus = .manualLimit(targetPercent: 80)
+    ) -> TelemetrySnapshot {
+        assistSnapshot(at: seconds, isCharging: isCharging, batteryLevel: batteryLevel, policy: policy, input: 0.1)
+    }
+
     private func assistSnapshot(
         at seconds: TimeInterval,
         isCharging: Bool = false,
         batteryLevel: Double = 80,
-        policy: ObservedChargingPolicyStatus = .manualLimit(
-            targetPercent: 80
-        )
+        policy: ObservedChargingPolicyStatus = .manualLimit(targetPercent: 80),
+        input: Double = 20
     ) -> TelemetrySnapshot {
         makeTelemetrySnapshot(
             timestamp: date(seconds),
@@ -1313,8 +1321,8 @@ struct PowerStateTrackerTests {
             isCharging: isCharging,
             batteryCurrentA: -1.5,
             batteryPowerW: 18,
-            adapterInputPowerW: 20,
-            systemLoadW: 38,
+            adapterInputPowerW: input,
+            systemLoadW: input + 18,
             adapterMaxPowerW: 96,
             chargingPolicyStatus: policy
         )

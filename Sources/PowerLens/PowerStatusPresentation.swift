@@ -67,7 +67,13 @@ struct PowerStatusPresentation: Equatable, Sendable {
             : snapshot.managedChargingState
 
         if let managedHeadline = snapshot.managedChargingHeadline(for: managedState) {
-            (tone, capsuleTitle, capsuleSymbol) = Self.capsule(for: externalState)
+            if case let .reported(state, _) = managedState, state.isOptimizedDelay {
+                tone = .charger
+                capsuleTitle = L10n.text("decision.badge")
+                capsuleSymbol = "clock.fill"
+            } else {
+                (tone, capsuleTitle, capsuleSymbol) = Self.capsule(for: externalState)
+            }
             title = managedHeadline
             subtitle = snapshot.statusSubheadline(resolvedState: resolvedState)
             return
@@ -240,7 +246,7 @@ struct MetricTilePresentation: Equatable, Sendable {
         }
 
         return Self(
-            label: L10n.text("ui.metric.health"),
+            label: L10n.text("tile.capacity"),
             symbol: "heart.fill",
             value: snapshot.chargeHealthPercent.map(Formatters.percent) ?? L10n.text("common.none"),
             caption: snapshot.batteryHealthSummary,

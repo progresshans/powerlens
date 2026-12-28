@@ -112,7 +112,7 @@ struct DashboardNowPage: View {
     }
 
     private func batteryCard(_ snapshot: TelemetrySnapshot, tile: MetricTilePresentation) -> some View {
-        let limit = (live.resolvedState?.managedChargingState ?? snapshot.managedChargingState)?.targetPercent
+        let limit = presentation.configuredLimitPercent
         let tint = snapshot.lowPowerModeEnabled ? LensPalette.lowPower : LensPalette.battery
 
         return DashboardMetricCard(

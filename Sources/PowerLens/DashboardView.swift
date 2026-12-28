@@ -117,7 +117,7 @@ struct DashboardView: View {
                         }
                     case .battery:
                         if let snapshot = store.latest {
-                            DashboardBatteryPage(snapshot: snapshot)
+                            DashboardBatteryPage(snapshot: snapshot, chargingExplanation: store.live.presentation?.chargingExplanation)
                         }
                     case .history:
                         historyPage

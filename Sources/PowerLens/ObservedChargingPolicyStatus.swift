@@ -31,7 +31,7 @@ enum ObservedChargingPolicyStatus: Codable, Equatable, Sendable {
     case unavailable
 
     var targetPercent: Int? {
-        guard case .manualLimit(let targetPercent, _) = self else {
+        guard case .manualLimit(let targetPercent, _) = self, (1...100).contains(targetPercent) else {
             return nil
         }
         return targetPercent
@@ -40,10 +40,14 @@ enum ObservedChargingPolicyStatus: Codable, Equatable, Sendable {
 
 /// An injectable, read-only boundary for charging-policy telemetry.
 protocol ChargingPolicyReading: Sendable {
-    func readChargingPolicyObservation() -> ChargingPolicyObservation
+    func readChargingPolicyObservation(includeDecision: Bool) -> ChargingPolicyObservation
 }
 
 extension ChargingPolicyReading {
+    func readChargingPolicyObservation() -> ChargingPolicyObservation {
+        readChargingPolicyObservation(includeDecision: true)
+    }
+
     /// Convenience for consumers that only need the user-facing policy state.
     func readChargingPolicyStatus() -> ObservedChargingPolicyStatus {
         readChargingPolicyObservation().status
