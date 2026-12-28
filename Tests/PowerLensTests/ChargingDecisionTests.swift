@@ -254,6 +254,15 @@ struct ChargingDecisionTests {
     }
 
     @Test
+    func aFreshOptimizedGoalReplacesThePriorGoalEvenDuringTheSamePause() {
+        var tracker = PowerStateTracker()
+        for (time, goal) in [(0, 85), (3, 89)] {
+            let s = sample(time, .optimizedLimit(.paused), input: 12, battery: 0, limit: UInt(goal))
+            #expect(tracker.resolve(s).managedChargingState?.targetPercent == goal)
+        }
+    }
+
+    @Test
     func oneCalmReadingDoesNotEndAReportedDischarge() throws {
         var tracker = PowerStateTracker()
         var live = LiveTelemetryState()
@@ -264,6 +273,53 @@ struct ChargingDecisionTests {
             if i == 0 { steady = try shown(live) }
             #expect(try shown(live) == steady)
             #expect(live.resolvedState?.powerDeliveryState == .normal)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func lightDischargeNeverBecomesAPluggedHold(reported: Bool) throws {
+        var tracker = PowerStateTracker()
+        var live = LiveTelemetryState()
+        for second in stride(from: 0, through: 60, by: 3) {
+            let battery = !reported || (second / 18).isMultiple(of: 2) ? 1.4 : 6.0
+            let s = sample(second, reported ? .manualLimit(.discharging) : nil, level: 95,
+                           input: 0.13, battery: battery)
+            live.accept(.init(snapshot: s, activeEngine: .livePrecision),
+                        resolvedState: tracker.resolve(s), attemptedAt: s.timestamp)
+            let status = try #require(live.presentation?.status)
+            #expect(status.capsuleTitle == L10n.text("capsule.connected"))
+            #expect(live.menuBar.symbolName == ExternalPowerState.connected.menuBarSymbolName)
+            if reported || second >= 15 {
+                #expect(live.resolvedState?.managedChargingState?.isManagedDischarge == true)
+            }
+        }
+    }
+
+    @Test(arguments: [-5.0, 6.2])
+    func aContradictedDischargeEndsWithTheBadge(battery: Double) throws {
+        var tracker = PowerStateTracker()
+        _ = tracker.resolve(sample(0, .manualLimit(.discharging), level: 95))
+        let next = sample(3, .manualLimit(.discharging), level: 95, input: 18, battery: battery)
+        let state = tracker.resolve(next)
+        var live = LiveTelemetryState()
+        live.accept(.init(snapshot: next, activeEngine: .livePrecision), resolvedState: state, attemptedAt: next.timestamp)
+        let status = try #require(live.presentation?.status)
+        #expect(state.managedChargingState == .limitConfigured(targetPercent: 90))
+        #expect(live.presentation?.chargingExplanation == nil)
+        #expect(live.menuBar.batteryBadge == (battery < 0 ? .chargingBolt : .pluggedHolding))
+        #expect(status.title == L10n.text(battery < 0 ? "status.title.charging" : "status.title.assist"))
+    }
+
+    @Test(arguments: [ObservedChargingPolicyStatus.manualLimit(targetPercent: 90), .inactive])
+    func pauseRequiresSixSecondsOfChargingAfterAnAssist(policy: ObservedChargingPolicyStatus) {
+        var tracker = PowerStateTracker()
+        // The first charging sample follows nine seconds of assistance.
+        // A dip back to discharge must also restart the charging clock.
+        for (index, watts) in [0.0, 6, 6, 6, -5, 6, -5, -5, -5].enumerated() {
+            let s = sample(index * 3, .optimized(.paused), policy: policy, input: 20, battery: watts)
+            let state = tracker.resolve(s)
+            #expect((state.managedChargingState?.isHolding == true) == (index < 8))
+            #expect(state.externalPowerState == (index < 8 ? .holding : .charging))
         }
     }
 

@@ -92,8 +92,12 @@ struct PowerStateTracker: Sendable {
     private var lastDecision: ChargingDecision?
     private var decisionMissingSince: Date?
     private var stableManagedState: ManagedChargingState?
-    private var managedCandidate: ManagedChargingState?
-    private var managedCandidateSince: Date?
+    private struct ManagedCandidate {
+        let state: ManagedChargingState?
+        let confirmingCharge: Bool
+        let since: Date
+    }
+    private var managedCandidate: ManagedCandidate?
     private var physicalHoldSince: Date?
     private var assistSince: Date?
     private var shortfallEvidenceSince: Date?
@@ -118,7 +122,6 @@ struct PowerStateTracker: Sendable {
         policyIdentity = nil
         stableManagedState = nil
         managedCandidate = nil
-        managedCandidateSince = nil
         physicalHoldSince = nil
         assistSince = nil
         shortfallEvidenceSince = nil
@@ -193,7 +196,7 @@ struct PowerStateTracker: Sendable {
         if stableManagedState?.isHolding == true,
            deliveryState == .sustainedShortfall {
             stableManagedState = fallbackManagedState(for: effectivePolicy)
-            clearManagedCandidate()
+            managedCandidate = nil
         }
 
         let externalPowerState = resolveExternalPowerState(
@@ -347,7 +350,7 @@ struct PowerStateTracker: Sendable {
         lastDecision = nil
         decisionMissingSince = nil
         stableManagedState = nil
-        clearManagedCandidate()
+        managedCandidate = nil
         physicalHoldSince = nil
         assistSince = nil
         shortfallEvidenceSince = nil
@@ -523,7 +526,7 @@ struct PowerStateTracker: Sendable {
         guard identity(for: effectivePolicy) != nil,
               identity(for: effectivePolicy) != .inactive else {
             stableManagedState = nil
-            clearManagedCandidate()
+            managedCandidate = nil
             return
         }
 
@@ -537,59 +540,52 @@ struct PowerStateTracker: Sendable {
         )
     }
 
-    /// macOS reports its action directly, so a change in it needs no
-    /// confirmation. While the same pause or discharge is still reported, a
-    /// flow that briefly disagrees does not hide it. A short load spike would
-    /// otherwise flip the headline and the menu bar icon, and flip them back.
+    /// A pause can survive a load spike. A charging sample or a working
+    /// adapter contradicts deliberate discharge immediately.
     private mutating func updateReportedState(
         candidate: ManagedChargingState?,
         action: ChargingDecision.State,
         flow: BatteryFlowEvidence,
         at timestamp: Date
     ) {
-        var requiredDuration: TimeInterval = 0
-        if case let .reported(previousAction, _) = stableManagedState,
-           previousAction == action {
-            requiredDuration = confirmationDuration(
-                for: candidate,
-                previousStableState: stableManagedState
-            )
-            if flow == .charging {
-                // Charging ends an inferred pause this soon as well.
-                requiredDuration = min(
-                    requiredDuration,
-                    configuration.recoveryConfirmation
-                )
+        var duration: TimeInterval = 0
+        var confirmingCharge = false
+        if case let .reported(previous, _) = stableManagedState, previous == action,
+           candidate?.explainsChargingDecision != true {
+            switch (action.phase, flow) {
+            case (.paused, .charging):
+                duration = configuration.recoveryConfirmation
+                confirmingCharge = true
+            case (.paused, _), (.discharging, .calm):
+                duration = configuration.transientAssistGrace
+            default:
+                break
             }
         }
-        settle(on: candidate, after: requiredDuration, at: timestamp)
+        settle(on: candidate, after: duration, confirmingCharge: confirmingCharge, at: timestamp)
     }
 
     private mutating func settle(
         on candidate: ManagedChargingState?,
         after requiredDuration: TimeInterval,
+        confirmingCharge: Bool = false,
         at timestamp: Date
     ) {
         if candidate == stableManagedState {
-            clearManagedCandidate()
+            managedCandidate = nil
             return
         }
 
-        // Without a configured limit, a reported action ends in nil. Time that
-        // wait too, or the old explanation would never leave.
-        if managedCandidateSince == nil || managedCandidate != candidate {
-            managedCandidate = candidate
-            managedCandidateSince = timestamp
+        // Both assistance and charging can resolve to the same neutral state
+        // (including nil). Only consecutive charging time ends a pause early.
+        if managedCandidate?.state != candidate || managedCandidate?.confirmingCharge != confirmingCharge {
+            managedCandidate = ManagedCandidate(state: candidate, confirmingCharge: confirmingCharge, since: timestamp)
         }
-
-        guard let managedCandidateSince,
-              elapsed(from: managedCandidateSince, to: timestamp)
-                >= requiredDuration else {
-            return
-        }
+        guard let pending = managedCandidate,
+              elapsed(from: pending.since, to: timestamp) >= requiredDuration else { return }
 
         stableManagedState = candidate
-        clearManagedCandidate()
+        managedCandidate = nil
     }
 
     private func confirmationDuration(
@@ -671,7 +667,10 @@ struct PowerStateTracker: Sendable {
             return .charging
         }
 
-        guard snapshot.isHoldingBatteryLevelCandidate else {
+        // Even a light discharge can fit inside the physical hold tolerance.
+        guard stableManagedState?.isManagedDischarge != true,
+              !snapshot.isRunningFromBatteryWithIdleAdapter,
+              snapshot.isHoldingBatteryLevelCandidate else {
             physicalHoldSince = nil
             return .connected
         }
@@ -691,7 +690,7 @@ struct PowerStateTracker: Sendable {
         lastDecision = nil
         decisionMissingSince = nil
         stableManagedState = nil
-        clearManagedCandidate()
+        managedCandidate = nil
         physicalHoldSince = nil
         assistSince = nil
         shortfallEvidenceSince = nil
@@ -702,11 +701,6 @@ struct PowerStateTracker: Sendable {
         unavailableSince = nil
         optimizedChargingUnknownSince = nil
         lastAvailablePolicy = nil
-    }
-
-    private mutating func clearManagedCandidate() {
-        managedCandidate = nil
-        managedCandidateSince = nil
     }
 
     private func elapsed(from start: Date, to end: Date) -> TimeInterval {
