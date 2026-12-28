@@ -25,7 +25,7 @@ PowerLens may read the following local information, depending on what macOS and 
 - the frontmost app name and bundle identifier, saved with history samples
 - the CPU, GPU, and Neural Engine energy macOS attributes to each running app, including its helper processes and the system services working for it, with each app's name and location, to list the apps using the most energy in the popover and Dashboard; this is sampled only while one of them is open and is not stored
 
-PowerLens checks USB connections on each More Precise refresh. It uses temporary registry entry IDs and the power sample counter to recognize a reconnection while macOS still reports the previous device’s power. These values, device names, and per-port readings stay in memory and are excluded from history and exports. Total system power includes power supplied to USB devices.
+PowerLens checks USB connections on each More Precise refresh. It rechecks product names and port mappings after a minute. If that lookup fails, PowerLens keeps the last known name and port while the same entry remains attached and will retry on every refresh. A successful scan drops entries that are no longer present. It uses temporary registry entry IDs and the power sample counter to recognize a reconnection while macOS still reports the previous device’s power. These values, device names, and per-port readings stay in memory and are excluded from history and exports. Total system power includes power supplied to USB devices.
 
 ## Data Stored Locally
 
