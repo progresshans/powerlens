@@ -355,7 +355,7 @@ extension TelemetrySnapshot {
         _ diagnostics: [DiagnosticItem],
         resolvedState: ResolvedPowerState?
     ) -> [DiagnosticItem] {
-        guard managedChargingIsPrimaryStatus(
+        guard shouldHideManagedChargingDiagnostic(
             resolvedState: resolvedState
         ) else {
             return diagnostics
@@ -364,16 +364,16 @@ extension TelemetrySnapshot {
         return diagnostics.filter { $0.kind != .managedCharging }
     }
 
-    private func managedChargingIsPrimaryStatus(
+    private func shouldHideManagedChargingDiagnostic(
         resolvedState: ResolvedPowerState?
     ) -> Bool {
-        guard externalConnected,
-              resolvedState?.powerDeliveryState != .sustainedShortfall else {
-            return false
+        guard externalConnected else { return false }
+        if let resolvedState, resolvedState.powerDeliveryState == .sustainedShortfall {
+            // A confirmed warning owns the recovery window. A configured
+            // limit is still useful, but a competing cause of discharge is not.
+            return resolvedState.managedChargingState?.isManagedDischarge == true
         }
-
-        let managedState = resolvedState?.managedChargingState
-            ?? managedChargingState
+        let managedState = resolvedState?.managedChargingState ?? managedChargingState
         return managedChargingHeadline(for: managedState) != nil
     }
 

@@ -11,13 +11,13 @@ struct ChargingDecisionTests {
         _ seconds: Int, _ state: ChargingDecision.State?,
         policy: ObservedChargingPolicyStatus? = nil,
         level: Double = 82, input: Double = 0.14, battery: Double = 6.2, limit: UInt = 100,
-        completion: Date? = nil, connected: Bool = true
+        completion: Date? = nil, connected: Bool = true, rating: Double = 97
     ) -> TelemetrySnapshot {
         let reading = makeTelemetrySnapshot(
             timestamp: start.addingTimeInterval(Double(seconds)), batteryLevel: level,
             powerSource: connected ? .ac : .battery, isCharging: battery < 0, externalConnected: connected,
             batteryCurrentA: -battery / 12.25, batteryPowerW: battery, batteryPowerSource: .directTelemetry,
-            adapterInputPowerW: input, systemLoadW: input + battery, adapterMaxPowerW: 97
+            adapterInputPowerW: input, systemLoadW: input + battery, adapterMaxPowerW: rating
         )
         let decision = state.map { ChargingDecision(state: $0, limit: limit) }
         return reading.withChargingPolicyStatus(policy ?? configured, decision: decision, estimatedCompletion: completion)
@@ -359,6 +359,30 @@ struct ChargingDecisionTests {
             let changed = tracker.resolve(sample(33, next, level: 90, input: 20, battery: 5.6))
             #expect(changed.managedChargingState == .limitConfigured(targetPercent: 90))
         }
+    }
+
+    @Test
+    func recoveringShortfallDoesNotShowAConflictingDischargeExplanation() {
+        var tracker = PowerStateTracker()
+        var live = LiveTelemetryState()
+        for t in stride(from: 0, through: 24, by: 3) {
+            let s = t < 18
+                ? sample(t, nil, input: 19, battery: 5.3, rating: 20)
+                : sample(t, .optimized(.discharging), input: 0.14, battery: 7.5, rating: 20)
+            live.accept(.init(snapshot: s, activeEngine: .livePrecision),
+                        resolvedState: tracker.resolve(s), attemptedAt: s.timestamp)
+            if (15..<24).contains(t) {
+                #expect(live.menuBar.powerWarning)
+                #expect(live.presentation?.diagnostics.contains { $0.kind == .powerDeliveryShortfall } == true)
+                #expect(live.presentation?.chargingExplanation == nil)
+                if t >= 18 {
+                    #expect(live.resolvedState?.managedChargingState?.isManagedDischarge == true)
+                    #expect(live.presentation?.diagnostics.contains { $0.kind == .managedCharging } == false)
+                }
+            }
+        }
+        #expect(!live.menuBar.powerWarning)
+        #expect(live.presentation?.chargingExplanation?.title == L10n.text("status.optimizedCharging.discharging"))
     }
 
     @Test
