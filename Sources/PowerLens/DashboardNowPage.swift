@@ -26,6 +26,7 @@ struct DashboardNowPage: View {
                 meta: { freshnessMeta(now: $0) },
                 title: status.title,
                 subtitle: status.subtitle,
+                spokenSubtitle: status.spokenSubtitle,
                 showsRefresh: true, refresh: refresh
             )
 
@@ -155,6 +156,7 @@ struct DashboardNowPage: View {
             systemImage: "laptopcomputer",
             iconTint: LensPalette.mac,
             value: macPower?.formatted ?? L10n.text("common.none"),
+            spokenValue: macPower?.bound?.spoken,
             trailingNote: recentHistory.hasReadFailure ? nil : average?.countLabel,
             caption: recentHistory.hasReadFailure ? L10n.text("tile.mac.historyUnavailable")
                 : average?.caption ?? L10n.text("tile.mac.collecting")

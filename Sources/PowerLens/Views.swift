@@ -56,7 +56,7 @@ struct MenuBarRootView: View {
         return VStack(alignment: .leading, spacing: Self.sectionSpacing) {
             header(capsule: StatusCapsule(title: status.capsuleTitle, systemImage: status.capsuleSymbol, tone: status.tone))
 
-            hero(title: status.title, subtitle: status.subtitle)
+            hero(title: status.title, subtitle: status.subtitle, spokenSubtitle: status.spokenSubtitle)
 
             PowerFlowRibbonDiagram(
                 graph: presentation.graph,
@@ -155,12 +155,13 @@ struct MenuBarRootView: View {
         }
     }
 
-    private func hero(title: String, subtitle: String) -> some View {
+    private func hero(title: String, subtitle: String, spokenSubtitle: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
             Text(subtitle)
+                .accessibilityLabel(spokenSubtitle ?? subtitle)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

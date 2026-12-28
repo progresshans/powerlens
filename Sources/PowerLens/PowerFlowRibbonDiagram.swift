@@ -43,6 +43,27 @@ struct PowerFlowRibbonDiagram: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: style == .large ? 13 : 10) {
+            diagram
+            if graph.hasPartialUSB {
+                Divider()
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .foregroundStyle(Color.accentColor)
+                    Text(L10n.text("flow.note.partialUSB"))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(style == .large ? .callout : .subheadline)
+            }
+        }
+        .contentShape(Rectangle())
+        .modifier(OptionalTooltip(text: tooltip))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var diagram: some View {
         GeometryReader { proxy in
             let layout = PowerFlowRibbonLayout(
                 graph: graph,
@@ -91,10 +112,6 @@ struct PowerFlowRibbonDiagram: View {
             }
         }
         .frame(height: height)
-        .contentShape(Rectangle())
-        .modifier(OptionalTooltip(text: tooltip))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
     }
 
     /// Reports the width of the label's name and reading, so the strand can
@@ -179,10 +196,13 @@ struct PowerFlowRibbonDiagram: View {
         }
     }
 
-    private var accessibilityText: String {
-        let nodes = (graph.sources + graph.destinations)
-            .map { "\(Self.title($0.endpoint)) \($0.value)" }
-        return ([L10n.text("ui.section.flow")] + nodes).joined(separator: ", ")
+    var accessibilityText: String {
+        var parts = [L10n.text("ui.section.flow")]
+        for node in graph.sources + graph.destinations {
+            parts.append("\(Self.title(node.endpoint)) \(node.bound?.spoken ?? node.value)")
+        }
+        if graph.hasPartialUSB { parts.append(L10n.text("flow.note.partialUSB")) }
+        return parts.joined(separator: ", ")
     }
 
     static func title(_ endpoint: PowerFlowGraph.Endpoint) -> String {

@@ -84,12 +84,17 @@ enum PowerFlowTooltip {
         }
         var lines: [String] = []
         if let split = readings.deviceSplit, let system = readings.systemPower {
-            lines.append(L10n.tr(
-                "ui.flow.tooltip.devicesSplit",
-                split.mac.formatted,
-                system.formatted,
-                split.devices.formatted
-            ))
+            if split.isPartial {
+                lines.append(split.summary())
+                lines.append(L10n.text("flow.note.partialUSB"))
+            } else {
+                lines.append(L10n.tr(
+                    "ui.flow.tooltip.devicesSplit",
+                    split.mac.formatted,
+                    system.formatted,
+                    split.devices.formatted
+                ))
+            }
             if readings.hasTwoSupplies {
                 lines.append(L10n.text("ui.flow.tooltip.devicesMerged"))
             }

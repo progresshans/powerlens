@@ -15,6 +15,20 @@ enum USBPowerCoverage: String, Codable, Sendable {
     }
 }
 
+extension TelemetrySnapshot {
+    /// PortPowerReport already disambiguated repeated port numbers. An
+    /// unnumbered report could duplicate any of them and stays in Details.
+    var knownUSBOutputMW: Int? {
+        guard let portPowerOutputs, !portPowerOutputs.isEmpty else { return nil }
+        let knownW = portPowerOutputs.lazy.filter { $0.portIndex != nil }.reduce(0) { $0 + $1.watts }
+        // A fractional milliwatt cannot justify a higher minimum. Allow one
+        // floating-point step for an integer just below its original value.
+        let milliwatts = knownW * 1_000
+        let rounded = usbPowerCoverage == .partial ? milliwatts.nextUp.rounded(.down) : milliwatts.rounded()
+        return Int(exactly: rounded)
+    }
+}
+
 /// A single PowerOutDetails read. Connection identity and freshness metadata
 /// stay here and in the tracker, never in the exported telemetry model.
 struct PortPowerReport {

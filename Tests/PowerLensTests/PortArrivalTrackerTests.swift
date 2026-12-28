@@ -155,7 +155,7 @@ struct PortArrivalTrackerTests {
         let layout = PowerFlowRibbonLayout(graph: graph, size: CGSize(width: 400, height: 150), metrics: .compact)
 
         #expect(graph.destinations.map(\.endpoint) == [.mac, .devices])
-        #expect(graph.destinations.map(\.value) == ["18.7W", "1.3W"])
+        #expect(graph.destinations.map(\.value) == ["≤\u{2009}18.7W", "≥\u{2009}1.3W"])
         #expect(layout.ribbons.filter(\.isResting).isEmpty)
         #expect(TelemetryDetailRows.popoverUSBPorts(snapshot).map(\.0) == ["iPhone", "USB 2.0 Hub"])
         #expect(TelemetryDetailRows.popoverUSBPorts(snapshot).map(\.1) == [

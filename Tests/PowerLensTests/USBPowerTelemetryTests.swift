@@ -155,6 +155,10 @@ struct USBPowerTelemetryTests {
         let expired = try reader.readSnapshot()
         #expect(expired.pendingPortOutputs == [])
         #expect(expired.recordedUSBOutputW == nil)
+        for s in [preattached, expired] {
+            let graph = PowerFlowGraph(model: .init(snapshot: s))
+            #expect(graph.destinations.map(\.value) == ["≤\u{2009}12.2W", "≥\u{2009}7.8W"])
+        }
         io.records = [phone, hub]
         let known = try reader.readSnapshot()
         #expect(known.recordedUSBOutputW == 9)
@@ -206,7 +210,9 @@ struct USBPowerTelemetryTests {
         io.records = [phone]
         #expect(try reader.readSnapshot().recordedUSBOutputW == 7.8)
         io.devices = nil
-        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+        let failed = try reader.readSnapshot()
+        #expect(failed.recordedUSBOutputW == nil)
+        #expect(!PowerFlowGraph(model: .init(snapshot: failed)).hasPartialUSB)
         io.devices = [1: .init(devices: [12: "Replacement"])]
         #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
     }
@@ -231,6 +237,10 @@ struct USBPowerTelemetryTests {
             let s = try reader.readSnapshot()
             #expect(s.portPowerOutputs?.count == 2)
             #expect(s.recordedUSBOutputW == nil)
+            let graph = PowerFlowGraph(model: .init(snapshot: s))
+            #expect(graph.destinations.map(\.value) == (known == 3900
+                ? ["≤\u{2009}20.4W", "≥\u{2009}3.9W"]
+                : ["≤\u{2009}16.5W", "≥\u{2009}7.8W"]))
             let minimum = L10n.tr("diag.powerDeliveryShortfall.partialUSB", "19.0W", "24.3W",
                                   known == 3900 ? "3.9W" : "7.8W")
             let suggestion = known == 3900 ? "" : " " + L10n.text("diag.powerDeliveryShortfall.usbAdvice")

@@ -418,6 +418,10 @@
 "flow.node.devices" = "USB Ports";
 "ui.detail.usbPort" = "Port %@";
 "flow.value.measuring" = "Measuring";
+"flow.note.partialUSB" = "Power readings are missing for some USB devices.";
+"flow.partialSplit" = "Mac %1$@ · USB %2$@";
+"flow.value.atMost" = "at most %@";
+"flow.value.atLeast" = "at least %@";
 "flow.note.ofRated" = "%2$@ of %1$@ max";
 "flow.note.mac" = "What your Mac uses";
 "flow.note.devices" = "Going out through USB-C";
