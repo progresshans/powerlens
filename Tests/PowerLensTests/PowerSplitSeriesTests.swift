@@ -66,10 +66,26 @@ struct PowerSplitSeriesTests {
     }
 
     @Test
+    func theMacAverageDescribesExactlyTheReadingsItUsed() throws {
+        let samples = (0..<60).map { recent(Double($0 * 60), $0 < 42 ? nil : 14.7) }
+        let paired = try #require(RecentPowerAverage(samples: samples, series: PowerSplitSeries(recent: samples)))
+        #expect(paired.usesSplit)
+        #expect(paired.caption == L10n.tr("tile.mac.splitAverage", "14.7W"))
+        #expect(paired.countLabel.contains("18/60"))
+
+        let unknown = Array(samples.prefix(42))
+        let fallback = try #require(RecentPowerAverage(samples: unknown, series: PowerSplitSeries(recent: unknown)))
+        #expect(!fallback.usesSplit)
+        #expect(fallback.caption == L10n.tr("tile.mac.average", "24.0W"))
+        #expect(fallback.countLabel.contains("42/42"))
+        #expect(RecentPowerAverage(samples: [], series: PowerSplitSeries(recent: [])) == nil)
+    }
+
+    @Test
     func breakdownCopyIsPresentInBothLanguages() {
         for language in [AppLanguage.english, .korean] {
             for key in ["history.power.view", "history.power.overview", "history.power.split",
-                        "history.power.measuredOnly", "history.power.averages", "tile.mac.splitAverage"] {
+                        "history.power.measuredOnly", "history.power.averages", "tile.mac.splitAverage", "tile.mac.count"] {
                 let translated = language.bundle.localizedString(forKey: key, value: nil, table: "Localizable")
                 #expect(!translated.isEmpty && translated != key)
             }

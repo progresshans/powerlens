@@ -320,6 +320,7 @@
 "history.power.split" = "Mac · USB";
 "history.power.measuredOnly" = "측정된 구간만 표시";
 "history.power.averages" = "두 값이 함께 측정된 시점의 Mac 사용 전력과 USB 출력 평균";
+"tile.mac.count" = "%@/%@회";
 "tile.mac.splitAverage" = "지난 1시간 Mac 평균 %@";
 "insights.chart.power.title" = "전력 흐름";
 "insights.chart.power.subtitle" = "입력 전력 대 시스템 부하";

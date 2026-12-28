@@ -148,24 +148,18 @@ struct DashboardNowPage: View {
     }
 
     private func macCard(macPower: DisplayedPowerMeasurement?, series: PowerSplitSeries) -> some View {
-        // A connection change must not replace the Mac trend with a total
-        // that includes prior USB output.
-        let usesSplit = !series.points.isEmpty || presentation.readings.deviceSplit != nil
-        let values = recentPower.compactMap(\.systemW)
-        let average = usesSplit ? series.macAverageW : (values.isEmpty ? nil : values.reduce(0, +) / Double(values.count))
-        let captionKey = usesSplit ? "tile.mac.splitAverage" : "tile.mac.average"
+        let average = RecentPowerAverage(samples: recentPower, series: series)
 
         return DashboardMetricCard(
             title: L10n.text("ui.metric.macPower"),
             systemImage: "laptopcomputer",
             iconTint: LensPalette.mac,
             value: macPower?.formatted ?? L10n.text("common.none"),
+            trailingNote: recentHistory.hasReadFailure ? nil : average?.countLabel,
             caption: recentHistory.hasReadFailure ? L10n.text("tile.mac.historyUnavailable")
-                : average.map { L10n.tr(captionKey, Formatters.power($0)) } ?? L10n.text("tile.mac.collecting")
+                : average?.caption ?? L10n.text("tile.mac.collecting")
         ) {
-            if usesSplit && series.points.isEmpty {
-                Color.clear.frame(height: 24)
-            } else if usesSplit {
+            if average?.usesSplit == true {
                 PowerSplitChart(series: series, compact: true).frame(height: 24)
             } else {
                 RecentPowerChart(samples: recentPower, showsInput: false, compact: true).frame(height: 24)
