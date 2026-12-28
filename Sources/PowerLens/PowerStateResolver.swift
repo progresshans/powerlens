@@ -581,6 +581,18 @@ extension TelemetrySnapshot {
         }
     }
 
+    /// An OBC schedule has no percentage goal. Its configured manual limit
+    /// describes the user's setting and must not veto a schedule below it.
+    var belowReportedDischargeTarget: Bool {
+        guard let decision = chargingDecision, let batteryLevel else { return false }
+        let goal: Int? = switch decision.state {
+        case .manualLimit(.discharging): chargingPolicyStatus?.targetPercent
+        case .optimizedLimit(.discharging): decision.optimizedLimit
+        default: nil
+        }
+        return goal.map { batteryLevel < Double($0) } ?? false
+    }
+
     /// A named action can explain the measurements only while the input,
     /// direction and the action's own goal remain consistent with it.
     private func reportedChargingState(_ decision: ChargingDecision) -> ManagedChargingState? {
@@ -605,15 +617,9 @@ extension TelemetrySnapshot {
             // independently excuse a power deficit.
             guard !isBatteryChargingForDisplay, !hasMaterialBatteryAssist else { return neutral }
         case .discharging:
-            guard adapterMayBeResting,
+            guard adapterMayBeResting, !belowReportedDischargeTarget,
                   batteryFlowEvidence == .discharging || batteryFlowEvidence == .unavailable
             else { return neutral }
-            let goal: Int? = switch decision.state {
-            case .manualLimit: limit
-            case .optimizedLimit: decision.optimizedLimit
-            default: nil
-            }
-            if let goal, let batteryLevel, batteryLevel < Double(goal) { return neutral }
         }
 
         if case .optimizedLimit = decision.state {

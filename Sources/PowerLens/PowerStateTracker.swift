@@ -174,7 +174,7 @@ struct PowerStateTracker: Sendable {
             updateReportedState(
                 candidate: instantaneousManagedState,
                 action: decision.state,
-                isFull: snapshot.batteryLevel == 100,
+                snapshot: policySnapshot,
                 flow: flow,
                 at: timestamp
             )
@@ -553,19 +553,19 @@ struct PowerStateTracker: Sendable {
     private mutating func updateReportedState(
         candidate: ManagedChargingState?,
         action: ChargingDecision.State,
-        isFull: Bool,
+        snapshot: TelemetrySnapshot,
         flow: BatteryFlowEvidence,
         at timestamp: Date
     ) {
         var duration: TimeInterval = 0
         var confirmingCharge = false
         if case let .chargedToFull(reason, _) = stableManagedState,
-           action.fullChargeReason == reason, isFull, flow == .discharging {
+           action.fullChargeReason == reason, snapshot.batteryLevel == 100, flow == .discharging {
             // Stabilize the reason only. The delivery tracker still sees each
             // sample and can confirm a real shortfall on its usual schedule.
             duration = configuration.transientAssistGrace
         } else if case let .reported(previous, _) = stableManagedState, previous == action,
-                  candidate?.explainsChargingDecision != true {
+                  !snapshot.belowReportedDischargeTarget, candidate?.explainsChargingDecision != true {
             switch (action.phase, flow) {
             case (.paused, .charging):
                 duration = configuration.recoveryConfirmation

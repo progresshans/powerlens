@@ -97,6 +97,22 @@ struct ManagedDischargeTests {
         #expect(s.diagnostics.contains { $0.kind == .powerDeliveryShortfall })
     }
 
+    @Test(arguments: [ChargingDecision.State.manualLimit(.discharging), .optimizedLimit(.discharging), .optimized(.discharging)])
+    func aHigherGoalEndsThePreviousExplanationEvenDuringACalmReading(action: ChargingDecision.State) {
+        var tracker = PowerStateTracker()
+        for (second, level, watts) in [(0, 91.0, 1.4), (3, 89.0, 0.0), (6, 89.0, 8.0)] {
+            let reading = makeTelemetrySnapshot(
+                timestamp: Date(timeIntervalSince1970: Double(second)), batteryLevel: level,
+                batteryCurrentA: -watts / 12.25, batteryPowerW: watts,
+                adapterInputPowerW: 0.1, systemLoadW: 0.1 + watts, adapterMaxPowerW: 97
+            ).withChargingPolicyStatus(.manualLimit(targetPercent: 90), decision: .init(state: action, limit: 90))
+            let state = tracker.resolve(reading)
+            let stillManaged = second == 0 || action == .optimized(.discharging)
+            #expect((state.managedChargingState?.isManagedDischarge == true) == stillManaged)
+            if second == 6, !stillManaged { #expect(state.powerDeliveryState == .transientBatteryAssist) }
+        }
+    }
+
     @Test(arguments: [ChargingDecision.State.manualLimit(.discharging), .optimizedLimit(.discharging), .notEngaged])
     func aHigherGoalCannotExplainDischarge(action: ChargingDecision.State) {
         let inactive = action == .notEngaged
