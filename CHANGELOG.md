@@ -10,11 +10,13 @@ PowerLens uses `0.x` versioning until the first stable `1.0` release.
 
 - Settings > General has an Appearance option: System, Light, or Dark. It applies to the Dashboard, Settings, and the popover; the menu bar icon still follows the menu bar.
 - With More Precise, the live power flow shows USB-C output separately from the Mac’s own power use. Show Details lists each port and its device name when available. A newly connected device can show Measuring for up to 90 seconds while macOS reports its first reading. Power warnings use the total, including USB output.
-- The Dashboard and History charts open in Overview. Choose Mac · USB to see separate trends for as long as full-detail history is kept. When no USB device is connected and no output is reported, the Mac line continues and USB reads 0W. Missing readings stay blank, and older records keep only the total.
+- The Dashboard and History charts open in Overview. Choose Mac · USB for separate trends when full-detail samples have a verified USB total. An empty scan with no output keeps the Mac line continuous and USB at 0W. Unmeasured output stays unknown.
+- The Mac card shows how many readings contributed to its hourly average. If no separate readings are available, it shows the average including USB.
+- The split chart keeps each average selectable throughout its interval, breaks lines across gaps longer than a bucket and announces both values in watts.
 
 ### Changed
 
-- When the battery keeps making up a power shortfall, the warning shows how much of the total went to USB devices. PowerLens suggests powering the devices separately only when USB output exceeds the gap in both the measurements and the displayed figures.
+- A sustained shortfall warning shows USB output when available. If only some ports reported power, it shows a minimum. PowerLens suggests powering devices separately only when both the measured and displayed output exceed the gap.
 - The power flow now starts or ends its strands on one line even when the labels differ in width. Where strands split or meet, the shared stretch is drawn as one strand instead of two overlapping layers of color, glow, and moving light.
 - Using Significant Energy now ranks apps by the energy macOS attributes to each one: CPU, GPU, and Neural Engine work, including the helper processes and system services working for the app, such as video decoding. Before, CPU time was read in the wrong unit, so apps were ordered almost entirely by how often they woke the processor. PowerLens itself is left out, and so are macOS's own background agents, such as the menu bar and the window manager. The list now appears about 3 seconds after the popover or Dashboard opens instead of about 12.
 - More Precise now reuses USB device names and port mappings between readings. PowerLens still checks for connections and disconnections on every refresh.

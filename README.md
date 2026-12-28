@@ -87,9 +87,13 @@ Power sensors on a Mac update at slightly different moments, so raw readings rar
 
 With **More Precise** active, the live flow separates power supplied to USB-C devices from the Mac's own use when the readings allow it. **USB Ports** combines the outputs into one strand. **Show Details** lists individual ports and available device names. A newly connected device can show **Measuring** for up to 90 seconds while macOS averages its first reading. A port without a USB data connection can still report power.
 
-A sustained power warning can include the approximate USB output. PowerLens suggests a separate power source for USB devices only if the measured and displayed output both exceed the shortfall.
+A sustained power warning can include the approximate USB output, or a minimum when only some ports report power. PowerLens omits USB from a new warning if the connection scan fails. It suggests powering devices separately only when the known output exceeds the shortfall in both measured and displayed figures.
 
-The Dashboard and History charts open in **Overview**, which shows total system load including USB output. Choose **Mac · USB** to see the two trends separately. When a successful scan finds no attached USB device and no output, the Mac line follows the system reading and USB shows 0W. These samples count towards both averages. Pending, unavailable and older readings stay blank in the separate view, and so do hourly and daily summaries. The original totals stay in Overview. Power delivery warnings use total demand. Per-port data stays in the live display.
+The Dashboard and History charts open in **Overview**, which shows total system load including USB output. Choose **Mac · USB** when paired measurements are available. With no device or output, a successful scan keeps Mac power on the chart and USB at 0W. An explicit zero from a connected port counts too. A power-only device can remain undetectable until its first report, usually about a minute.
+
+The live diagram can show reporting ports even if another port has no reading. History needs a complete scan and a valid reading for every directly attached port. Unknown, older and summarized readings contribute only to the overall chart. The Mac card shows how many samples went into the last-hour average. If none can be split, it shows the overall average including USB.
+
+Each History point represents an average over the paired samples in its interval. Selecting any time in that interval shows the same pair. Missing intervals and gaps between paired samples longer than the interval break the line. The separate chart provides both readings in watts to accessibility tools.
 
 A reading PowerLens cannot get is shown as unknown, never as a healthy default. Battery power calculated from current and voltage is marked with `≈`.
 
