@@ -91,7 +91,9 @@ A sustained power warning can include the approximate USB output, or a minimum w
 
 The Dashboard and History charts open in **Overview**, which shows total system load including USB output. Choose **Mac · USB** when paired measurements are available. With no device or output, a successful scan keeps Mac power on the chart and USB at 0W. An explicit zero from a connected port counts too. A power-only device can remain undetectable until its first report, usually about a minute.
 
-The live diagram can show reporting ports even if another port has no reading. History needs a complete scan and a valid reading for every directly attached port. A reading without a port number may duplicate another reading, so it prevents a saved total and does not contribute to the minimum in warnings. Unknown, older and summarized readings contribute only to the overall chart. The Mac card shows how many samples went into the last-hour average. If none can be split, it shows the overall average including USB.
+When only some ports report power and their output can be separated, the popover and Dashboard show an upper bound for the Mac and a lower bound for USB. For example, if the total is 24.3W, one port reports 7.8W and a hub has no reading, the flow shows **Mac ≤ 16.5W** and **USB Ports ≥ 7.8W**. The symbols and explanation disappear when all ports report. Show Details keeps the individual readings.
+
+History needs a complete scan and a valid reading for every directly attached port. A reading without a port number may duplicate another reading, so it prevents a saved total and does not contribute to the minimum in the flow or in warnings. Unknown, older and summarized readings contribute only to the overall chart. The Mac card shows how many samples went into the last-hour average. If none can be split, it shows the overall average including USB.
 
 Each History point represents an average over the paired samples in its interval. Selecting any time in that interval shows the same pair. Missing intervals and gaps between paired samples longer than the interval break the line. The separate chart provides both readings in watts to accessibility tools.
 

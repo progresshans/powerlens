@@ -9,7 +9,7 @@ PowerLens uses `0.x` versioning until the first stable `1.0` release.
 ### Added
 
 - Settings > General has an Appearance option: System, Light, or Dark. It applies to the Dashboard, Settings, and the popover; the menu bar icon still follows the menu bar.
-- With More Precise, the live power flow shows USB-C output separately from the Mac’s own power use. Show Details lists each port and its device name when available. A newly connected device can show Measuring for up to 90 seconds while macOS reports its first reading. Power warnings use the total, including USB output.
+- With More Precise, the live power flow shows USB-C output separately from the Mac’s own power use. If some port readings are missing, the popover and Dashboard show bounds such as Mac ≤ 16.5W and USB ≥ 7.8W. Show Details lists each port and its device name when available. A newly connected device can show Measuring for up to 90 seconds while macOS reports its first reading. Power warnings use the total, including USB output.
 - The Dashboard and History charts open in Overview. Choose Mac · USB for separate trends when full-detail samples have a verified USB total. An empty scan with no output keeps the Mac line continuous and USB at 0W. Unmeasured output stays unknown.
 - The Mac card shows how many readings contributed to its hourly average. If no separate readings are available, it shows the average including USB.
 - The split chart keeps each average selectable throughout its interval, breaks lines across gaps longer than a bucket and announces both values in watts.
