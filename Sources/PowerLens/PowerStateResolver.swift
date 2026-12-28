@@ -17,6 +17,7 @@ enum ManagedChargingState: Equatable, Sendable {
     /// One resolved explanation shared by the menu, dashboard and warnings.
     /// A changing time estimate is not a change in the action itself.
     case reported(ChargingDecision.State, targetPercent: Int?)
+    case chargedToFull(ChargingDecision.FullChargeReason, targetPercent: Int?)
 
     var targetPercent: Int? {
         switch self {
@@ -24,13 +25,13 @@ enum ManagedChargingState: Equatable, Sendable {
              let .aboveConfiguredLimit(target), let .reducingToLimit(target),
              let .holdingAtLimit(target), let .limitConfigured(target): target
         case .optimizedCharging, .optimizedHold, .optimizedActive: nil
-        case .reported(_, let target), .optimizedDischarging(let target): target
+        case .reported(_, let target), .chargedToFull(_, let target), .optimizedDischarging(let target): target
         }
     }
 
     var explainsChargingDecision: Bool {
         switch self {
-        case .reported, .optimizedHold, .optimizedDischarging: true
+        case .reported, .chargedToFull, .optimizedHold, .optimizedDischarging: true
         default: false
         }
     }
@@ -41,7 +42,7 @@ enum ManagedChargingState: Equatable, Sendable {
         case .reducingToLimit, .holdingAtLimit, .optimizedHold,
              .optimizedActive, .optimizedDischarging:
             true
-        case .chargingToLimit, .chargingBeyondLimit,
+        case .chargedToFull, .chargingToLimit, .chargingBeyondLimit,
              .aboveConfiguredLimit, .limitConfigured, .optimizedCharging:
             false
         }
@@ -50,7 +51,7 @@ enum ManagedChargingState: Equatable, Sendable {
     var isHolding: Bool {
         switch self {
         case .reported(let state, _): state.phase == .paused
-        case .holdingAtLimit, .optimizedHold:
+        case .holdingAtLimit, .optimizedHold, .chargedToFull:
             true
         case .chargingToLimit, .chargingBeyondLimit,
              .aboveConfiguredLimit, .reducingToLimit, .limitConfigured,
@@ -61,7 +62,7 @@ enum ManagedChargingState: Equatable, Sendable {
 
     var isAboveSelectedLimit: Bool {
         switch self {
-        case .reported: false
+        case .reported, .chargedToFull: false
         case .chargingBeyondLimit, .aboveConfiguredLimit:
             true
         case .chargingToLimit, .reducingToLimit, .holdingAtLimit,
@@ -78,7 +79,7 @@ enum ManagedChargingState: Equatable, Sendable {
         case .reported(let state, _): state.phase == .discharging
         case .reducingToLimit, .optimizedDischarging:
             true
-        case .chargingToLimit, .chargingBeyondLimit,
+        case .chargedToFull, .chargingToLimit, .chargingBeyondLimit,
              .aboveConfiguredLimit, .holdingAtLimit, .limitConfigured,
              .optimizedCharging, .optimizedHold, .optimizedActive:
             false
@@ -465,6 +466,13 @@ extension TelemetrySnapshot {
             || hasClearAdapterCapacityShortfall
     }
 
+    private func isReducingToLimit(_ target: Int) -> Bool {
+        guard target < 100, adapterMayBeResting, isBatteryDischargingForDisplay, let batteryLevel else {
+            return false
+        }
+        return batteryLevel > Double(target)
+    }
+
     /// Interprets the observed macOS charging policy together with the current
     /// physical power flow. Neutral policy states remain distinct from states
     /// that the policy can causally explain.
@@ -510,10 +518,7 @@ extension TelemetrySnapshot {
                 return .limitConfigured(targetPercent: targetPercent)
             }
 
-            if targetPercent < 100,
-               adapterMayBeResting, isBatteryDischargingForDisplay,
-               let batteryLevel,
-               batteryLevel > Double(targetPercent) {
+            if isReducingToLimit(targetPercent) {
                 return .reducingToLimit(targetPercent: targetPercent)
             }
 
@@ -585,7 +590,16 @@ extension TelemetrySnapshot {
               batteryFlowEvidence != .conflicted else { return neutral }
         switch phase {
         case .charging:
-            guard isBatteryChargingForDisplay else { return neutral }
+            if !isBatteryChargingForDisplay {
+                guard let reason = decision.state.fullChargeReason, let batteryLevel else { return neutral }
+                // The charge action can outlast charging itself. Once the Mac
+                // runs on battery above the limit, follow the measured flow.
+                if let limit, isReducingToLimit(limit) {
+                    return .reducingToLimit(targetPercent: limit)
+                }
+                guard batteryLevel == 100, batteryFlowEvidence == .calm else { return neutral }
+                return .chargedToFull(reason, targetPercent: limit)
+            }
         case .paused, .cloaking:
             // Cloaking has no documented physical direction. Never let it
             // independently excuse a power deficit.

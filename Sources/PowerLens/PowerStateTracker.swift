@@ -171,11 +171,15 @@ struct PowerStateTracker: Sendable {
             updateReportedState(
                 candidate: instantaneousManagedState,
                 action: decision.state,
+                isFull: snapshot.batteryLevel == 100,
                 flow: flow,
                 at: timestamp
             )
         } else {
-            if case .reported = stableManagedState { stableManagedState = nil }
+            switch stableManagedState {
+            case .reported, .chargedToFull: stableManagedState = nil
+            default: break
+            }
             updateManagedState(
                 candidate: instantaneousManagedState,
                 effectivePolicy: effectivePolicy,
@@ -545,13 +549,19 @@ struct PowerStateTracker: Sendable {
     private mutating func updateReportedState(
         candidate: ManagedChargingState?,
         action: ChargingDecision.State,
+        isFull: Bool,
         flow: BatteryFlowEvidence,
         at timestamp: Date
     ) {
         var duration: TimeInterval = 0
         var confirmingCharge = false
-        if case let .reported(previous, _) = stableManagedState, previous == action,
-           candidate?.explainsChargingDecision != true {
+        if case let .chargedToFull(reason, _) = stableManagedState,
+           action.fullChargeReason == reason, isFull, flow == .discharging {
+            // Stabilize the reason only. The delivery tracker still sees each
+            // sample and can confirm a real shortfall on its usual schedule.
+            duration = configuration.transientAssistGrace
+        } else if case let .reported(previous, _) = stableManagedState, previous == action,
+                  candidate?.explainsChargingDecision != true {
             switch (action.phase, flow) {
             case (.paused, .charging):
                 duration = configuration.recoveryConfirmation
@@ -604,7 +614,7 @@ struct PowerStateTracker: Sendable {
         }
 
         switch candidate {
-        case .reported:
+        case .reported, .chargedToFull:
             return 0
         case .holdingAtLimit, .optimizedHold:
             return configuration.holdConfirmation

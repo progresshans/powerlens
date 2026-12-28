@@ -56,3 +56,22 @@ extension ChargingDecision.State {
         return facts.isEmpty ? explanation : explanation + "\n" + facts.joined(separator: " · ")
     }
 }
+
+extension ChargingDecision.FullChargeReason {
+    var headline: String {
+        switch self {
+        case .gauging: L10n.text("decision.gauging.completed")
+        case .userOverride: L10n.text("decision.override.completed")
+        }
+    }
+
+    func detail(target: Int?) -> String {
+        switch self {
+        case .gauging:
+            guard let target, target < 100 else { return L10n.text("decision.gauging.completed.detail") }
+            return L10n.tr("decision.gauging.completed.limit", Formatters.percent(Double(target)))
+        case .userOverride:
+            return L10n.text("decision.override.completed.detail")
+        }
+    }
+}

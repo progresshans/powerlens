@@ -132,6 +132,11 @@
 "decision.resumed.detail" = "macOS has ended the delay and resumed charging.";
 "decision.gauging" = "Charging to check battery level";
 "decision.gauging.detail" = "macOS is charging the battery to improve its charge estimate.";
+"decision.gauging.completed" = "Charged to 100% to check the battery level";
+"decision.gauging.completed.detail" = "macOS fully charged the battery to improve its charge estimate.";
+"decision.gauging.completed.limit" = "When the check finishes, macOS will return to your %@ charge limit.";
+"decision.override.completed" = "Charged to 100% on request";
+"decision.override.completed.detail" = "Your Charge to Full Now request temporarily overrode the usual charging schedule.";
 "decision.optimized.charging" = "Charging on the optimized schedule";
 "decision.optimized.detail" = "macOS uses your routine to reduce time at full charge.";
 "decision.limit.charging" = "Charging toward the limit";

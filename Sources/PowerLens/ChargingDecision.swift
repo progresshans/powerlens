@@ -7,6 +7,10 @@ struct ChargingDecision: Codable, Equatable, Sendable {
         case charging, paused, cloaking, discharging
     }
 
+    enum FullChargeReason: Equatable, Sendable {
+        case gauging, userOverride
+    }
+
     enum State: Codable, Equatable, Sendable {
         case undefined, notEngaged, primed, unknown
         case chargingToFull, userOverride, resuming, gauging
@@ -50,6 +54,14 @@ struct ChargingDecision: Codable, Equatable, Sendable {
             case .undefined, .notEngaged, .primed, .unknown: nil
             case .chargingToFull, .userOverride, .resuming, .gauging: .charging
             case .optimized(let phase), .optimizedLimit(let phase), .manualLimit(let phase): phase
+            }
+        }
+
+        var fullChargeReason: FullChargeReason? {
+            switch self {
+            case .gauging: .gauging
+            case .userOverride: .userOverride
+            default: nil
             }
         }
 

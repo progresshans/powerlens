@@ -132,6 +132,11 @@
 "decision.resumed.detail" = "macOS가 충전 대기를 마치고 배터리를 다시 채우고 있어요.";
 "decision.gauging" = "잔량을 확인하려고 충전하고 있어요";
 "decision.gauging.detail" = "macOS가 배터리 잔량을 더 정확히 추정하기 위해 충전해요.";
+"decision.gauging.completed" = "잔량을 확인하려고 100%까지 충전했어요";
+"decision.gauging.completed.detail" = "macOS가 배터리 잔량을 더 정확히 추정하기 위해 완전히 충전했어요.";
+"decision.gauging.completed.limit" = "잔량 확인이 끝나면 설정한 %@ 한도로 돌아가요.";
+"decision.override.completed" = "요청에 따라 100%까지 충전했어요";
+"decision.override.completed.detail" = "‘지금 완전히 충전’ 요청으로 평소 충전 일정을 잠시 건너뛰었어요.";
 "decision.optimized.charging" = "최적화된 일정에 맞춰 충전하고 있어요";
 "decision.optimized.detail" = "배터리를 보호하려고 평소 사용 시간에 맞춰 충전해요.";
 "decision.limit.charging" = "충전 한도까지 채우고 있어요";
