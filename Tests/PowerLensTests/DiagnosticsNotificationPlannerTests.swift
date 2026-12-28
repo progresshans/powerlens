@@ -158,20 +158,62 @@ struct DiagnosticsNotificationPlannerTests {
     }
 
     @Test
-    func clearedDiagnosticRenotifiesOnRecurrence() {
+    func briefRecoveryDoesNotRearmAPowerNotification() {
         let planner = DiagnosticsNotificationPlanner()
         let now = Date(timeIntervalSince1970: 1_000_000)
 
         let first = planner.plan(diagnostics: [item("Slow Charger Detected")], lastNotified: [:], now: now)
         let cleared = planner.plan(diagnostics: [], lastNotified: first.lastNotified, now: now.addingTimeInterval(60))
         #expect(cleared.notifications.isEmpty)
-        #expect(cleared.lastNotified.isEmpty)
+        #expect(cleared.lastNotified.keys.contains(.powerDeliveryShortfall))
 
         let recurred = planner.plan(
             diagnostics: [item("Slow Charger Detected")],
             lastNotified: cleared.lastNotified,
             now: now.addingTimeInterval(120)
         )
-        #expect(recurred.notifications.count == 1)
+        #expect(recurred.notifications.isEmpty)
+        let recovered = planner.plan(diagnostics: [], lastNotified: recurred.lastNotified, now: now.addingTimeInterval(123))
+        let later = planner.plan(
+            diagnostics: [item("Another shortfall")], lastNotified: recovered.lastNotified,
+            now: now.addingTimeInterval(120 + 1800)
+        )
+        #expect(later.notifications.count == 1)
+    }
+
+    @Test
+    func flappingOrContinuousShortfallsStayQuietUntilThirtyMinutesWithoutOne() {
+        let planner = DiagnosticsNotificationPlanner()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let warning = item("Low input")
+        var result = planner.plan(diagnostics: [warning], lastNotified: [:], now: start)
+        var total = result.notifications.count
+        for second in stride(from: 10, through: 7200, by: 10) {
+            let cleared = second < 3600 && second.isMultiple(of: 40)
+            result = planner.plan(
+                diagnostics: cleared ? [] : [warning], lastNotified: result.lastNotified,
+                now: start.addingTimeInterval(Double(second))
+            )
+            total += result.notifications.count
+        }
+        #expect(total == 1)
+        let next = planner.plan(
+            diagnostics: [warning], lastNotified: result.lastNotified, now: start.addingTimeInterval(9000)
+        )
+        #expect(next.notifications.count == 1)
+    }
+
+    @Test
+    func aPowerCooldownDoesNotHideThermalEscalation() {
+        let planner = DiagnosticsNotificationPlanner()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let power = item("Low input")
+        let warm = item("Warm", severity: .caution, kind: .temperatureHigh)
+        let hot = item("Hot", kind: .temperatureHigh)
+        let first = planner.plan(diagnostics: [power, warm], lastNotified: [:], now: start)
+        let second = planner.plan(diagnostics: [hot], lastNotified: first.lastNotified, now: start.addingTimeInterval(10))
+        #expect(second.notifications.map(\.title) == ["Hot"])
+        let third = planner.plan(diagnostics: [power, hot], lastNotified: second.lastNotified, now: start.addingTimeInterval(20))
+        #expect(third.notifications.isEmpty)
     }
 }

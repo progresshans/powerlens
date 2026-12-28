@@ -522,7 +522,7 @@ private final class SmartChargeSessionFactoryStub:
 private struct ChargingPolicyReaderStub: ChargingPolicyReading {
     let status: ObservedChargingPolicyStatus
 
-    func readChargingPolicyObservation() -> ChargingPolicyObservation {
+    func readChargingPolicyObservation(includeDecision: Bool) -> ChargingPolicyObservation {
         ChargingPolicyObservation(
             status: status,
             diagnostic: .compatiblePowerUI

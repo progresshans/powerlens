@@ -86,6 +86,8 @@ struct LiveTelemetryState {
 struct LivePowerPresentation {
     let isAwaitingSource: Bool
     let status: PowerStatusPresentation
+    let chargingExplanation: PowerStatusPresentation?
+    let configuredLimitPercent: Int?
     let readings: PowerFlowReadings
     let graph: PowerFlowGraph
     /// The Mac's own use, matching the Mac node in `graph`.
@@ -101,6 +103,7 @@ struct LivePowerPresentation {
     init(snapshot: TelemetrySnapshot, resolvedState: ResolvedPowerState?,
          diagnostics: [DiagnosticItem], isAwaitingSource: Bool, existingTooltip: String? = nil) {
         self.isAwaitingSource = isAwaitingSource
+        configuredLimitPercent = resolvedState?.configuredLimitPercent ?? snapshot.chargingPolicyStatus?.targetPercent
         let readings = PowerFlowReadings(snapshot: snapshot)
         self.readings = readings
         tooltip = existingTooltip ?? PowerFlowTooltip.text(snapshot: snapshot, readings: readings)
@@ -108,6 +111,12 @@ struct LivePowerPresentation {
         macPower = readings.macPower
         status = isAwaitingSource ? .sourceTransition
             : PowerStatusPresentation(snapshot: snapshot, resolvedState: resolvedState, readings: readings)
+        if !isAwaitingSource, resolvedState?.managedChargingState?.explainsChargingDecision == true,
+           resolvedState?.powerDeliveryState != .sustainedShortfall {
+            chargingExplanation = status
+        } else {
+            chargingExplanation = nil
+        }
         battery = .battery(snapshot: snapshot, resolvedState: resolvedState)
         health = .health(snapshot: snapshot)
         temperature = .temperature(snapshot: snapshot)

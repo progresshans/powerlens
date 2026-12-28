@@ -17,10 +17,13 @@ PowerLens uses `0.x` versioning until the first stable `1.0` release.
 - When the battery keeps making up a power shortfall, the warning shows how much of the total goes to USB devices. If that is more than the shortfall, it suggests powering them separately.
 - The power flow now starts or ends its strands on one line even when the labels differ in width. Where strands split or meet, the shared stretch is drawn as one strand instead of two overlapping layers of color, glow, and moving light.
 - Using Significant Energy now ranks apps by the energy macOS attributes to each one: CPU, GPU, and Neural Engine work, including the helper processes and system services working for the app, such as video decoding. Before, CPU time was read in the wrong unit, so apps were ordered almost entirely by how often they woke the processor. PowerLens itself is left out, and so are macOS's own background agents, such as the menu bar and the window manager. The list now appears about 3 seconds after the popover or Dashboard opens instead of about 12.
+- Updated Sparkle to 2.11.1.
 
 ### Fixed
 
-- With a charge limit set, PowerLens no longer shows "Not enough power coming in" while Optimized Battery Charging runs the Mac from the battery with the charger connected. It now says that charging is delayed and that macOS will charge to the limit again.
+- PowerLens recognizes when macOS deliberately runs on battery power while plugged in. When available, the popover and Dashboard show why charging is delayed, the configured limit and when macOS expects charging to finish. You still get a warning when a working charger cannot keep up.
+- When the battery is at 100% despite a charge limit, PowerLens can explain whether macOS charged it fully to check the battery level or because you requested it.
+- A power shortfall now sends one notification, and another only after 30 minutes without a shortfall. The warning stays visible in the app while the problem lasts. A battery that goes from warm to hot alerts right away.
 
 ### Contributors
 

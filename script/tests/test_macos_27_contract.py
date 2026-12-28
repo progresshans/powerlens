@@ -22,6 +22,20 @@ class MacOS27ContractTests(unittest.TestCase):
             (SCRIPT_DIR / "system-api-contracts/macos-27.json").read_text()
         )
 
+        # Preserve the original capture. It predates inspection of the
+        # charging-decision selectors and cannot attest to their ABI.
+        self.current_profile = copy.deepcopy(self.profile)
+        self.profile["powerUI"]["optionalCapabilities"] = [
+            item for item in self.profile["powerUI"]["optionalCapabilities"]
+            if item["name"] == "manualChargeLimit"
+        ]
+
+    def test_new_profile_requires_inspection_even_when_actions_are_optional(self):
+        result = verification_result(self.report, self.current_profile, mode="hosted")
+        self.assertTrue(any("smartChargingUIState:" in error for error in result.errors))
+        self.assertTrue(any("stringForSmartChargingUIState:" in error for error in result.errors))
+        self.assertTrue(any("fullChargeDeadline:" in error for error in result.errors))
+
     def test_captured_hosted_report_passes_only_its_os_profile(self):
         old_profile = json.loads(
             (SCRIPT_DIR / "system-api-contracts/macos-26.json").read_text()

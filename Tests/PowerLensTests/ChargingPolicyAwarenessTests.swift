@@ -176,7 +176,8 @@ struct ChargingPolicyAwarenessTests {
             managedChargingState: .holdingAtLimit(targetPercent: 80),
             powerDeliveryState: .sustainedShortfall,
             externalPowerState: .connected,
-            confirmedShortfall: nil
+            confirmedShortfall: nil,
+            configuredLimitPercent: 80
         )
         let diagnostics = snapshot.diagnostics(
             resolvedState: resolvedState
@@ -429,8 +430,8 @@ struct ChargingPolicyAwarenessTests {
             timeToFullMinutes: 10,
             batteryCurrentA: -0.74,
             batteryPowerW: 9.4,
-            adapterInputPowerW: 20.5,
-            systemLoadW: 29.9,
+            adapterInputPowerW: 0.1,
+            systemLoadW: 9.5,
             chargingPolicyStatus: .manualLimit(targetPercent: 80)
         )
 
@@ -536,7 +537,7 @@ struct ChargingPolicyAwarenessTests {
     }
 
     @Test
-    func lowInputRelativeToRatingDoesNotOverrideManualLimitReduction() {
+    func workingAdapterBelowItsRatingStillAllowsWarningsAboveTheLimit() {
         let snapshot = makeTelemetrySnapshot(
             batteryLevel: 90,
             batteryCurrentA: -1.6,
@@ -551,13 +552,14 @@ struct ChargingPolicyAwarenessTests {
         #expect(!snapshot.hasClearAdapterCapacityShortfall)
         #expect(
             snapshot.managedChargingState
-                == .reducingToLimit(targetPercent: 80)
+                == .aboveConfiguredLimit(targetPercent: 80)
         )
-        #expect(snapshot.shouldSuppressPowerDeliveryWarnings)
+        #expect(!snapshot.shouldSuppressPowerDeliveryWarnings)
+        #expect(snapshot.diagnostics.contains { $0.kind == .powerDeliveryShortfall })
         #expect(
             snapshot.statusHeadline
                 == L10n.tr(
-                    "status.manualLimit.reducing",
+                    "status.manualLimit.above",
                     Formatters.percent(80)
                 )
         )

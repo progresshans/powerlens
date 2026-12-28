@@ -13,24 +13,36 @@ enum ManagedChargingState: Equatable, Sendable {
     /// Optimized Battery Charging is engaged below a set charge limit, and
     /// macOS runs the Mac from the battery while the adapter stays connected
     /// and nearly idle.
-    case optimizedDischarging(limitPercent: Int)
+    case optimizedDischarging(limitPercent: Int?)
+    /// One resolved explanation shared by the menu, dashboard and warnings.
+    /// A changing time estimate is not a change in the action itself.
+    case reported(ChargingDecision.State, targetPercent: Int?)
+    case chargedToFull(ChargingDecision.FullChargeReason, targetPercent: Int?)
 
     var targetPercent: Int? {
         switch self {
         case let .chargingToLimit(target), let .chargingBeyondLimit(target),
              let .aboveConfiguredLimit(target), let .reducingToLimit(target),
-             let .holdingAtLimit(target), let .limitConfigured(target),
-             let .optimizedDischarging(target): target
+             let .holdingAtLimit(target), let .limitConfigured(target): target
         case .optimizedCharging, .optimizedHold, .optimizedActive: nil
+        case .reported(_, let target), .chargedToFull(_, let target), .optimizedDischarging(let target): target
+        }
+    }
+
+    var explainsChargingDecision: Bool {
+        switch self {
+        case .reported, .chargedToFull, .optimizedHold, .optimizedDischarging: true
+        default: false
         }
     }
 
     var suppressesPowerDeliveryWarnings: Bool {
         switch self {
+        case .reported(let state, _): state.phase == .discharging || state.phase == .paused
         case .reducingToLimit, .holdingAtLimit, .optimizedHold,
              .optimizedActive, .optimizedDischarging:
             true
-        case .chargingToLimit, .chargingBeyondLimit,
+        case .chargedToFull, .chargingToLimit, .chargingBeyondLimit,
              .aboveConfiguredLimit, .limitConfigured, .optimizedCharging:
             false
         }
@@ -38,7 +50,8 @@ enum ManagedChargingState: Equatable, Sendable {
 
     var isHolding: Bool {
         switch self {
-        case .holdingAtLimit, .optimizedHold:
+        case .reported(let state, _): state.phase == .paused
+        case .holdingAtLimit, .optimizedHold, .chargedToFull:
             true
         case .chargingToLimit, .chargingBeyondLimit,
              .aboveConfiguredLimit, .reducingToLimit, .limitConfigured,
@@ -49,6 +62,7 @@ enum ManagedChargingState: Equatable, Sendable {
 
     var isAboveSelectedLimit: Bool {
         switch self {
+        case .reported, .chargedToFull: false
         case .chargingBeyondLimit, .aboveConfiguredLimit:
             true
         case .chargingToLimit, .reducingToLimit, .holdingAtLimit,
@@ -62,9 +76,10 @@ enum ManagedChargingState: Equatable, Sendable {
     /// supplying the Mac is not evidence of a delivery problem.
     var isManagedDischarge: Bool {
         switch self {
+        case .reported(let state, _): state.phase == .discharging
         case .reducingToLimit, .optimizedDischarging:
             true
-        case .chargingToLimit, .chargingBeyondLimit,
+        case .chargedToFull, .chargingToLimit, .chargingBeyondLimit,
              .aboveConfiguredLimit, .holdingAtLimit, .limitConfigured,
              .optimizedCharging, .optimizedHold, .optimizedActive:
             false
@@ -386,16 +401,15 @@ extension TelemetrySnapshot {
         return deficit > 5
     }
 
-    /// The physical signature of macOS lowering the battery on purpose: the
-    /// adapter is connected but nearly idle, and the battery carries the Mac.
-    /// A charger that cannot keep up still delivers what it can, so its input
-    /// stays well above this. The input must be measured: an unknown input
-    /// cannot show that the adapter is idle.
+    /// An unreadable input does not contradict an independently observed
+    /// charging decision. Only a measured input can establish a physical idle.
+    var adapterMayBeResting: Bool {
+        externalConnected && (adapterInputPowerW.map { $0 <= PowerStateThresholds.idleAdapterInputW } ?? true)
+    }
+
+    /// The battery carries the Mac while measured adapter input is near zero.
     var isRunningFromBatteryWithIdleAdapter: Bool {
-        guard externalConnected,
-              let adapterInputPowerW,
-              adapterInputPowerW <= PowerStateThresholds.idleAdapterInputW,
-              let measuredBatteryDischargeW else {
+        guard adapterMayBeResting, let adapterInputPowerW, let measuredBatteryDischargeW else {
             return false
         }
 
@@ -452,14 +466,22 @@ extension TelemetrySnapshot {
             || hasClearAdapterCapacityShortfall
     }
 
+    private func isReducingToLimit(_ target: Int) -> Bool {
+        guard target < 100, adapterMayBeResting, isBatteryDischargingForDisplay, let batteryLevel else {
+            return false
+        }
+        return batteryLevel > Double(target)
+    }
+
     /// Interprets the observed macOS charging policy together with the current
     /// physical power flow. Neutral policy states remain distinct from states
     /// that the policy can causally explain.
     var managedChargingState: ManagedChargingState? {
-        guard externalConnected, let chargingPolicyStatus else {
-            return nil
+        guard externalConnected else { return nil }
+        if let decision = chargingDecision, decision.state.isRecognized {
+            return reportedChargingState(decision)
         }
-
+        guard let chargingPolicyStatus else { return nil }
         switch chargingPolicyStatus {
         case let .manualLimit(targetPercent, optimizedChargingEngaged):
             guard (1...100).contains(targetPercent) else {
@@ -496,10 +518,7 @@ extension TelemetrySnapshot {
                 return .limitConfigured(targetPercent: targetPercent)
             }
 
-            if targetPercent < 100,
-               isBatteryDischargingForDisplay,
-               let batteryLevel,
-               batteryLevel > Double(targetPercent) {
+            if isReducingToLimit(targetPercent) {
                 return .reducingToLimit(targetPercent: targetPercent)
             }
 
@@ -530,6 +549,14 @@ extension TelemetrySnapshot {
                 return .holdingAtLimit(targetPercent: targetPercent)
             }
 
+            // Older systems may expose the active flag without the action.
+            // Keep the selected limit distinct from an earlier optimized hold.
+            if optimizedChargingEngaged == true, isHoldingBatteryLevelCandidate,
+               let batteryLevel, batteryLevel >= PowerStateThresholds.optimizedChargingFloorPercent,
+               batteryLevel < Double(targetPercent) {
+                return .optimizedHold
+            }
+
             if isAboveSelectedLimit {
                 return .aboveConfiguredLimit(
                     targetPercent: targetPercent
@@ -541,6 +568,10 @@ extension TelemetrySnapshot {
             if isBatteryChargingForDisplay {
                 return .optimizedCharging
             }
+            if let batteryLevel, batteryLevel >= PowerStateThresholds.optimizedChargingFloorPercent,
+               isRunningFromBatteryWithIdleAdapter, !hasClearAdapterCapacityShortfall {
+                return .optimizedDischarging(limitPercent: nil)
+            }
 
             return isHoldingBatteryLevelCandidate
                 ? .optimizedHold
@@ -550,9 +581,59 @@ extension TelemetrySnapshot {
         }
     }
 
+    /// An OBC schedule has no percentage goal. Its configured manual limit
+    /// describes the user's setting and must not veto a schedule below it.
+    var belowReportedDischargeTarget: Bool {
+        guard let decision = chargingDecision, let batteryLevel else { return false }
+        let goal: Int? = switch decision.state {
+        case .manualLimit(.discharging): chargingPolicyStatus?.targetPercent
+        case .optimizedLimit(.discharging): decision.optimizedLimit
+        default: nil
+        }
+        return goal.map { batteryLevel < Double($0) } ?? false
+    }
+
+    /// A named action can explain the measurements only while the input,
+    /// direction and the action's own goal remain consistent with it.
+    private func reportedChargingState(_ decision: ChargingDecision) -> ManagedChargingState? {
+        let limit = chargingPolicyStatus?.targetPercent
+        let neutral = limit.map { ManagedChargingState.limitConfigured(targetPercent: $0) }
+        guard let phase = decision.state.phase, !hasClearAdapterCapacityShortfall,
+              batteryFlowEvidence != .conflicted else { return neutral }
+        switch phase {
+        case .charging:
+            if !isBatteryChargingForDisplay {
+                guard let reason = decision.state.fullChargeReason, let batteryLevel else { return neutral }
+                // The charge action can outlast charging itself. Once the Mac
+                // runs on battery above the limit, follow the measured flow.
+                if let limit, isReducingToLimit(limit) {
+                    return .reducingToLimit(targetPercent: limit)
+                }
+                guard batteryLevel == 100, batteryFlowEvidence == .calm else { return neutral }
+                return .chargedToFull(reason, targetPercent: limit)
+            }
+        case .paused, .cloaking:
+            // Cloaking has no documented physical direction. Never let it
+            // independently excuse a power deficit.
+            guard !isBatteryChargingForDisplay, !hasMaterialBatteryAssist else { return neutral }
+        case .discharging:
+            guard adapterMayBeResting, !belowReportedDischargeTarget,
+                  batteryFlowEvidence == .discharging || batteryFlowEvidence == .unavailable
+            else { return neutral }
+        }
+
+        if case .optimizedLimit = decision.state {
+            return .reported(decision.state, targetPercent: decision.optimizedLimit)
+        }
+        return .reported(decision.state, targetPercent: limit)
+    }
+
     var shouldSuppressPowerDeliveryWarnings: Bool {
-        isHoldingBatteryLevelCandidate
-            || (managedChargingState?.suppressesPowerDeliveryWarnings ?? false)
+        let managed = managedChargingState
+        if managed == .optimizedActive {
+            return adapterMayBeResting && !hasClearAdapterCapacityShortfall
+        }
+        return isHoldingBatteryLevelCandidate || managed?.suppressesPowerDeliveryWarnings == true
     }
 }
 
@@ -567,7 +648,7 @@ private enum PowerStateThresholds {
     /// tolerance covers readings that dip just below while it holds there.
     static let optimizedChargingFloorPercent = 79.0
     static let adapterSaturationRatio = 0.8
-    static let idleAdapterInputW = 1.0
+    static let idleAdapterInputW = 2.0
     static let clearPowerDeficitW = 5.0
     static let lowInputDeficitW = 2.5
     static let holdBatteryPowerToleranceW = 4.0

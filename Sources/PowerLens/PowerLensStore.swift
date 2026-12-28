@@ -57,6 +57,14 @@ final class PowerLensStore: ObservableObject {
             .eraseToAnyPublisher()
     }
 
+    private let sourceInvalidated = PassthroughSubject<Void, Never>()
+
+    /// A wake or a new power source invalidates pending delivery alerts even
+    /// before a replacement sample is available.
+    var powerSourceInvalidations: AnyPublisher<Void, Never> {
+        sourceInvalidated.eraseToAnyPublisher()
+    }
+
     private let telemetryReader: any TelemetryReading
     private let historyStore: any HistoryStoring
     private let energySampler: any ProcessEnergySampling
@@ -282,6 +290,13 @@ final class PowerLensStore: ObservableObject {
         }
     }
 
+    private func invalidatePowerSource() {
+        powerSourceGeneration += 1
+        powerStateTracker.reset()
+        sourceInvalidated.send()
+        resetEnergySampling()
+    }
+
     func receivePowerSourceObservation(
         _ observation: PowerSourceObservation,
         reason: PowerSourceObservationReason
@@ -294,9 +309,7 @@ final class PowerLensStore: ObservableObject {
             return
         }
 
-        powerSourceGeneration += 1
-        powerStateTracker.reset()
-        resetEnergySampling()
+        invalidatePowerSource()
         if sourceChanged {
             refreshEnergyMode()
         }
@@ -591,9 +604,7 @@ final class PowerLensStore: ObservableObject {
             if let current = powerSourceReader() {
                 live.observe(current)
                 if current.externalConnected != observation.externalConnected {
-                    powerSourceGeneration += 1
-                    powerStateTracker.reset()
-                    resetEnergySampling()
+                    invalidatePowerSource()
                 }
             }
             guard powerSourceObservation?.externalConnected == snapshot.externalConnected else {
