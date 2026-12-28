@@ -584,7 +584,7 @@ extension TelemetrySnapshot {
     /// A named action can explain the measurements only while the input,
     /// direction and the action's own goal remain consistent with it.
     private func reportedChargingState(_ decision: ChargingDecision) -> ManagedChargingState? {
-        let limit = chargingPolicyStatus?.targetPercent.flatMap { (1...100).contains($0) ? $0 : nil }
+        let limit = chargingPolicyStatus?.targetPercent
         let neutral = limit.map { ManagedChargingState.limitConfigured(targetPercent: $0) }
         guard let phase = decision.state.phase, !hasClearAdapterCapacityShortfall,
               batteryFlowEvidence != .conflicted else { return neutral }

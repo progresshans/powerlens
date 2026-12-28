@@ -386,6 +386,28 @@ struct ChargingDecisionTests {
     }
 
     @Test
+    func batteryCardKeepsTheUserLimitAcrossActionsAndBriefReadFailures() {
+        var tracker = PowerStateTracker()
+        var live = LiveTelemetryState()
+        for t in stride(from: 0, through: 21, by: 3) {
+            let s = sample(t, .optimizedLimit(.paused), policy: t == 0 ? configured : .unavailable,
+                           level: 85, input: 12, battery: 0, limit: 85)
+            live.accept(.init(snapshot: s, activeEngine: .livePrecision),
+                        resolvedState: tracker.resolve(s), attemptedAt: s.timestamp)
+            #expect(live.presentation?.configuredLimitPercent == (t <= 18 ? 90 : nil))
+            #expect(live.presentation?.status.subtitle.contains("85%") == true)
+        }
+        let unplugged = sample(24, nil, connected: false)
+        live.accept(.init(snapshot: unplugged, activeEngine: .livePrecision),
+                    resolvedState: tracker.resolve(unplugged), attemptedAt: unplugged.timestamp)
+        #expect(live.presentation?.configuredLimitPercent == 90)
+        let missing = sample(27, nil, policy: .unavailable, connected: false)
+        #expect(tracker.resolve(missing).configuredLimitPercent == 90)
+        let disabled = sample(30, nil, policy: .inactive, connected: false)
+        #expect(tracker.resolve(disabled).configuredLimitPercent == nil)
+    }
+
+    @Test
     func completionCannotCarryAcrossAnActionChange() throws {
         let paused = sample(0, .optimized(.paused), input: 8, battery: 0, completion: start.addingTimeInterval(7200))
         let resumed = sample(10, .resuming, input: 24, battery: -10)

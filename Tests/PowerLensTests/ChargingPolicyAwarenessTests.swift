@@ -176,7 +176,8 @@ struct ChargingPolicyAwarenessTests {
             managedChargingState: .holdingAtLimit(targetPercent: 80),
             powerDeliveryState: .sustainedShortfall,
             externalPowerState: .connected,
-            confirmedShortfall: nil
+            confirmedShortfall: nil,
+            configuredLimitPercent: 80
         )
         let diagnostics = snapshot.diagnostics(
             resolvedState: resolvedState

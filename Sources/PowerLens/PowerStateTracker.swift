@@ -32,6 +32,8 @@ struct ResolvedPowerState: Equatable, Sendable {
     let powerDeliveryState: PowerDeliveryState
     let externalPowerState: ExternalPowerState
     let confirmedShortfall: ConfirmedPowerDeliveryShortfall?
+    /// The selected limit can differ from the current action's target.
+    let configuredLimitPercent: Int?
 
     var shouldSuppressPowerDeliveryWarnings: Bool {
         powerDeliveryState != .sustainedShortfall
@@ -83,6 +85,7 @@ struct PowerStateTracker: Sendable {
 
     private let configuration: PowerStateHysteresisConfiguration
     private var lastTimestamp: Date?
+    private var lastExternalConnected: Bool?
     private var lastAvailablePolicy: ObservedChargingPolicyStatus?
     private var unavailableSince: Date?
     /// When the answer to whether Optimized Battery Charging is engaged was
@@ -114,6 +117,7 @@ struct PowerStateTracker: Sendable {
 
     mutating func reset() {
         lastTimestamp = nil
+        lastExternalConnected = nil
         lastAvailablePolicy = nil
         lastDecision = nil
         decisionMissingSince = nil
@@ -134,25 +138,24 @@ struct PowerStateTracker: Sendable {
     mutating func resolve(
         _ snapshot: TelemetrySnapshot
     ) -> ResolvedPowerState {
+        // Keep the limit through brief policy failures on either source,
+        // without carrying charging decisions across a disconnect.
+        if let lastExternalConnected, lastExternalConnected != snapshot.externalConnected { reset() }
+        lastExternalConnected = snapshot.externalConnected
         let timestamp = prepareForObservation(at: snapshot.timestamp)
-
+        let effectivePolicy = resolveEffectivePolicy(snapshot.chargingPolicyStatus, at: timestamp)
         guard snapshot.externalConnected else {
-            let flow = snapshot.batteryFlowEvidence
-            reset()
             lastTimestamp = timestamp
             return ResolvedPowerState(
-                batteryFlowEvidence: flow,
+                batteryFlowEvidence: snapshot.batteryFlowEvidence,
                 managedChargingState: nil,
                 powerDeliveryState: .normal,
                 externalPowerState: .onBattery,
-                confirmedShortfall: nil
+                confirmedShortfall: nil,
+                configuredLimitPercent: effectivePolicy?.targetPercent
             )
         }
 
-        let effectivePolicy = resolveEffectivePolicy(
-            snapshot.chargingPolicyStatus,
-            at: timestamp
-        )
         updatePolicyIdentity(
             for: effectivePolicy,
             at: timestamp
@@ -216,7 +219,8 @@ struct PowerStateTracker: Sendable {
                 ?? (decision == nil ? fallbackManagedState(for: effectivePolicy) : nil),
             powerDeliveryState: deliveryState,
             externalPowerState: externalPowerState,
-            confirmedShortfall: confirmedShortfall
+            confirmedShortfall: confirmedShortfall,
+            configuredLimitPercent: effectivePolicy?.targetPercent
         )
     }
 

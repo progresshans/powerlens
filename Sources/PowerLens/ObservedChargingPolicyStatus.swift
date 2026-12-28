@@ -31,7 +31,7 @@ enum ObservedChargingPolicyStatus: Codable, Equatable, Sendable {
     case unavailable
 
     var targetPercent: Int? {
-        guard case .manualLimit(let targetPercent, _) = self else {
+        guard case .manualLimit(let targetPercent, _) = self, (1...100).contains(targetPercent) else {
             return nil
         }
         return targetPercent
