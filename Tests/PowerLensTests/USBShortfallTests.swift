@@ -55,10 +55,26 @@ struct USBShortfallTests {
 
     @Test
     func pendingMissingOrInconsistentOutputKeepsTheOriginalWarning() throws {
-        for snapshot in [sample(nil), sample([]), sample([7.8], pending: true), sample([0.01]),
+        for snapshot in [sample(nil), sample([]), sample([], pending: true), sample([0.01]),
                          sample([24.3]), sample([25]), sample([12.19, 12.14])] {
             let warning = try #require(snapshot.diagnostics.first { $0.kind == .powerDeliveryShortfall })
             #expect(warning.message == L10n.tr("diag.powerDeliveryShortfall.message", "19.0W", "24.3W"))
+        }
+    }
+
+    @Test(arguments: [([7.8], "7.8W", true), ([1.2], "1.2W", false), ([2.651, 2.489], "5.1W", false)])
+    func aPendingPortMakesReportedOutputALowerBound(ports: [Double], minimum: String, advice: Bool) throws {
+        let s = sample(ports, pending: true)
+        let item = try #require(s.diagnostics.first { $0.kind == .powerDeliveryShortfall })
+        let lowerBound = L10n.tr("diag.powerDeliveryShortfall.partialUSB", "19.0W", "24.3W", minimum)
+        let suggestion = L10n.text("diag.powerDeliveryShortfall.usbAdvice")
+        #expect(item.message == (advice ? lowerBound + " " + suggestion : lowerBound))
+        #expect(s.recordedUSBOutputW == nil)
+        for language in [AppLanguage.english, .korean] {
+            let key = "diag.powerDeliveryShortfall.partialUSB"
+            let format = language.bundle.localizedString(forKey: key, value: nil, table: "Localizable")
+            #expect(format != key)
+            #expect(format.components(separatedBy: "%@").count == 4)
         }
     }
 

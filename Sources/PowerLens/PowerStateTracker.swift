@@ -34,24 +34,26 @@ struct ConfirmedPowerDeliveryShortfall: Equatable, Sendable {
     /// or change the shortfall threshold, confirmation or recovery timing.
     struct USBOutput: Equatable, Sendable {
         let watts: Double
+        let isLowerBound: Bool
         let suggestsSeparatePower: Bool
 
         init?(snapshot: TelemetrySnapshot, deficitW: Double) {
-            guard let ports = snapshot.portPowerOutputs, !ports.isEmpty,
-                  snapshot.pendingPortOutputs?.isEmpty != false else { return nil }
+            guard let coverage = snapshot.usbPowerCoverage, coverage != .scanFailed,
+                  let ports = snapshot.portPowerOutputs, !ports.isEmpty,
+                  let rawInput = snapshot.adapterInputPowerW, let total = snapshot.systemLoadW,
+                  let outputMW = Int(exactly: (ports.reduce(0) { $0 + $1.watts } * 1_000).rounded()),
+                  let deficitMW = Int(exactly: (deficitW * 1_000).rounded()) else { return nil }
             let flow = PowerFlowReadings(snapshot: snapshot)
             guard flow.state == .underpowered, flow.systemPowerSource == .measured,
                   let split = flow.deviceSplit, let input = flow.inputPower else { return nil }
 
-            watts = split.devices.watts
-            // Compare at sensor precision first. The warning prints input and
-            // load separately, which can produce a different gap than the badge.
-            guard let rawInput = snapshot.adapterInputPowerW, let total = snapshot.systemLoadW,
-                  let outputMW = Int(exactly: (ports.reduce(0) { $0 + $1.watts } * 1_000).rounded()),
-                  let deficitMW = Int(exactly: (deficitW * 1_000).rounded()) else {
-                suggestsSeparatePower = false
-                return
-            }
+            // Rounding a lower bound up would overstate the known output.
+            isLowerBound = coverage == .partial
+            watts = isLowerBound ? Double(outputMW / 100) / 10 : split.devices.watts
+            guard watts > 0 else { return nil }
+
+            // The warning prints input and load separately, which can
+            // produce a different gap than the badge.
             let ticks = PowerFlowReadings.ticks
             let printedGap = ticks(total) - ticks(rawInput)
             suggestsSeparatePower = flow.hasTwoSupplies && flow.inputAdjustment == nil

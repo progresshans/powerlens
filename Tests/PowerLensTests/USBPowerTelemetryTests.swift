@@ -271,6 +271,33 @@ struct USBPowerTelemetryTests {
         }
     }
 
+    @Test
+    func shortfallUsesTheSamePortCoverageAsStorage() throws {
+        let io = Platform()
+        io.powered = true
+        io.devices = [1: .init(devices: [11: "Phone"]), 2: .init(devices: [12: "Hub"])]
+        let phone = ["PortIndex": 1, "Watts": 7800]
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        var tracker = PowerStateTracker(configuration: .init(transientAssistGrace: 0, shortfallEvidenceConfirmation: 0))
+        func warning() throws -> String {
+            let s = try reader.readSnapshot()
+            let state = tracker.resolve(s)
+            return try #require(s.diagnostics(resolvedState: state).first { $0.kind == .powerDeliveryShortfall }).message
+        }
+
+        io.records = [phone]
+        let suggestion = L10n.text("diag.powerDeliveryShortfall.usbAdvice")
+        let minimum = L10n.tr("diag.powerDeliveryShortfall.partialUSB", "19.0W", "24.3W", "7.8W")
+        #expect(try warning() == minimum + " " + suggestion)
+        io.records = [phone, ["PortIndex": 2, "Watts": -1]]
+        #expect(try warning() == minimum + " " + suggestion)
+        io.records = [phone, ["PortIndex": 2, "Watts": 0]]
+        #expect(try warning() == L10n.tr("diag.powerDeliveryShortfall.withUSB", "19.0W", "24.3W", "7.8W")
+            + " " + suggestion)
+        io.devices = nil
+        #expect(try warning() == L10n.tr("diag.powerDeliveryShortfall.message", "19.0W", "24.3W"))
+    }
+
     private final class Clock: @unchecked Sendable {
         var now: TimeInterval = 0
     }
@@ -284,10 +311,11 @@ struct USBPowerTelemetryTests {
         var scan: USBConnectionScan?
         var records: Any?
         var registryAvailable = true
+        var powered = false
         var scans = 0
 
         func readPowerSourceDescription() -> [String: Any] {
-            [kIOPSPowerSourceStateKey: kIOPMBatteryPowerKey]
+            [kIOPSPowerSourceStateKey: powered ? kIOPMACPowerKey : kIOPMBatteryPowerKey]
         }
 
         func readBatteryRegistry() -> [String: Any] {
@@ -296,6 +324,11 @@ struct USBPowerTelemetryTests {
                 "ExternalConnected": false, "Voltage": 12_500, "Amperage": -1600,
                 "PowerTelemetryData": ["BatteryPower": -20_000, "SystemLoad": 20_000, "SystemPowerIn": 0],
             ]
+            if powered {
+                registry["ExternalConnected"] = true
+                registry["Amperage"] = -424
+                registry["PowerTelemetryData"] = ["BatteryPower": -5300, "SystemLoad": 24_300, "SystemPowerIn": 19_000]
+            }
             registry["PowerOutDetails"] = records
             return registry
         }
@@ -305,7 +338,7 @@ struct USBPowerTelemetryTests {
             return scan ?? devices.map { USBConnectionScan(ports: $0) }
         }
 
-        func readAdapterDetails() -> [String: Any] { [:] }
+        func readAdapterDetails() -> [String: Any] { powered ? ["Watts": 20] : [:] }
         func readEnvironment() -> TelemetryReadEnvironment {
             .init(lowPowerModeEnabled: false, thermalState: .nominal, frontmostApplication: nil)
         }

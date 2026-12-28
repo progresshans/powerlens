@@ -153,6 +153,7 @@
 "diag.powerDeliveryShortfall.title" = "The battery is covering the difference";
 "diag.powerDeliveryShortfall.message" = "Input is %@. Total power use is %@.";
 "diag.powerDeliveryShortfall.withUSB" = "Input is %@. Total use of %@ includes about %@ for USB.";
+"diag.powerDeliveryShortfall.partialUSB" = "Input is %@. Total use of %@ includes at least %@ for USB.";
 "diag.powerDeliveryShortfall.usbAdvice" = "Try powering USB devices separately.";
 "diag.temperatureHigh.title" = "Battery is hot";
 "diag.temperatureHigh.message" = "It’s %@ right now. Charging may slow down for a while.";
