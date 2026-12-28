@@ -133,12 +133,155 @@ struct USBPowerTelemetryTests {
         #expect(ports.outputs.first?.deviceName == nil)
     }
 
+    @Test
+    func everyAttachedPortMustReportEvenAfterTheMeasuringWindow() async throws {
+        let io = Platform()
+        let clock = Clock()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC(),
+                                                 portArrivals: PortArrivalTracker(uptime: { clock.now }))
+        let phone = ["PortIndex": 1, "Watts": 7800]
+        let hub = ["PortIndex": 2, "Watts": 1200]
+        io.devices = [1: .init(devices: [11: "Phone"]), 2: .init(devices: [12: "Hub"])]
+        io.records = [phone]
+        let preattached = try reader.readSnapshot()
+        #expect(preattached.pendingPortOutputs == [])
+        #expect(preattached.portPowerOutputs?.first?.watts == 7.8)
+        #expect(preattached.recordedUSBOutputW == nil)
+        io.devices?[2] = nil
+        #expect(try reader.readSnapshot().recordedUSBOutputW == 7.8)
+        io.devices?[2] = .init(devices: [13: "Hub"])
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+        clock.now = 91
+        let expired = try reader.readSnapshot()
+        #expect(expired.pendingPortOutputs == [])
+        #expect(expired.recordedUSBOutputW == nil)
+        io.records = [phone, hub]
+        let known = try reader.readSnapshot()
+        #expect(known.recordedUSBOutputW == 9)
+        io.records = [phone]
+        let dropped = try reader.readSnapshot()
+        #expect(dropped.recordedUSBOutputW == nil)
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"))
+        for s in [preattached, expired, known, dropped] { try await store.append(s) }
+        let rows = try await store.loadRecentRecords(since: .distantPast)
+        #expect(rows.map(\.usbOutputW) == [nil, nil, 9, nil])
+    }
+
+    @Test
+    func zeroIsAReportButNeverAddsARowToTheLiveDiagram() throws {
+        let io = Platform()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        _ = try reader.readSnapshot()
+        io.devices = [1: .init(devices: [11: "Dock"])]
+        io.records = [["PortIndex": 1, "Watts": 0]]
+        let zero = try reader.readSnapshot()
+        #expect(zero.recordedUSBOutputW == 0)
+        #expect(zero.portPowerOutputs == [])
+        #expect(zero.pendingPortOutputs == [])
+        io.records = nil
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+        io.records = [["PortIndex": 1, "Watts": 0], ["PortIndex": 3, "Watts": 4500]]
+        let mixed = try reader.readSnapshot()
+        #expect(mixed.recordedUSBOutputW == 4.5)
+        #expect(mixed.portPowerOutputs?.map(\.portIndex) == [3])
+    }
+
+    @Test
+    func anIncompletePowerReportOrScanCanNeverProduceASavedTotal() throws {
+        let io = Platform()
+        let phone = ["PortIndex": 1, "Watts": 7800]
+        let dock = ["PortIndex": 2, "Watts": 1200]
+        for reports in [[phone, phone], [phone, dock, ["PortIndex": 2, "Watts": 1500]],
+                        [phone, ["PortIndex": 2, "Watts": -1]]] {
+            io.records = reports
+            let s = try LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC()).readSnapshot()
+            #expect(s.portPowerOutputs?.map(\.watts) == [7.8])
+            #expect(s.recordedUSBOutputW == nil)
+        }
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        io.devices = [1: .init(devices: [11: "Phone"])]
+        io.records = [phone]
+        #expect(try reader.readSnapshot().recordedUSBOutputW == 7.8)
+        io.devices = nil
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+        io.devices = [1: .init(devices: [12: "Replacement"])]
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+    }
+
+    @Test
+    func aFailedPortWalkIsDifferentFromAnEmptyBus() throws {
+        let io = Platform()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        let cache = USBConnectionCache()
+        io.scan = cache.read { visit in
+            visit(1) { nil }
+            return true
+        }
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+        io.records = [["PortIndex": 1, "Watts": 4250]]
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+    }
+
+    @Test
+    func aKnownPortWithoutANameStillNeedsAReportAndHubChildrenDoNot() throws {
+        let io = Platform()
+        let cache = USBConnectionCache()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        io.scan = cache.read { visit in
+            visit(1) { .direct(port: 2, name: nil) }
+            visit(2) { .behindHub }
+            return true
+        }
+        #expect(io.scan?.ports.count == 1)
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+        io.records = [["PortIndex": 2, "Watts": 2200]]
+        let before = try reader.readSnapshot()
+        #expect(before.portPowerOutputs?.first?.deviceName == nil)
+        #expect(before.recordedUSBOutputW == 2.2)
+        io.scan = cache.read { visit in
+            visit(1) { .direct(port: 2, name: "Hub") }
+            visit(2) { .behindHub }
+            return true
+        }
+        let named = try reader.readSnapshot()
+        #expect(named.recordedUSBOutputW == 2.2)
+        #expect(named.portPowerOutputs?.first?.deviceName == "Hub")
+        #expect(named.historySnapshot.usbPowerCoverage == nil)
+    }
+
+    @Test
+    func recheckingAStillPresentIDKeepsCoverageWhenOnlyTheNameFails() throws {
+        let io = Platform()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        let clock = Clock()
+        let cache = USBConnectionCache(uptime: { clock.now })
+        io.records = [["PortIndex": 1, "Watts": 7800]]
+        for t: TimeInterval in [0, 60, 120, 600] {
+            clock.now = t
+            io.scan = cache.read { visit in
+                visit(1) { t == 120 ? nil : .direct(port: 1, name: t == 0 ? "Phone" : nil) }
+                return true
+            }
+            let s = try reader.readSnapshot()
+            #expect(s.recordedUSBOutputW == 7.8)
+            #expect(s.portPowerOutputs?.first?.deviceName == "Phone")
+        }
+    }
+
+    private final class Clock: @unchecked Sendable {
+        var now: TimeInterval = 0
+    }
+
     private struct NoSMC: SMCPowerSnapshotReading {
         func readSnapshot() throws -> SMCPowerSnapshot { throw TelemetryReadError.unavailable }
     }
 
     private final class Platform: TelemetryPlatformAccessing {
         var devices: [Int: USBPortConnection]? = [:]
+        var scan: USBConnectionScan?
         var records: Any?
         var registryAvailable = true
         var scans = 0
@@ -157,9 +300,9 @@ struct USBPowerTelemetryTests {
             return registry
         }
 
-        func readUSBConnectionsByPort() -> [Int: USBPortConnection]? {
+        func readUSBConnectionsByPort() -> USBConnectionScan? {
             scans += 1
-            return devices
+            return scan ?? devices.map { USBConnectionScan(ports: $0) }
         }
 
         func readAdapterDetails() -> [String: Any] { [:] }

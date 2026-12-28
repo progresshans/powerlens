@@ -19,7 +19,7 @@ struct USBConnectionCacheTests {
                     return name.map { .direct(port: 2, name: $0) }
                 }
                 return true
-            }?[2]?.label
+            }?.ports[2]?.label
         }
 
         #expect(read(name: nil) == nil)
@@ -49,7 +49,7 @@ struct USBConnectionCacheTests {
                     return device
                 }
                 return true
-            })
+            }).ports
         }
 
         #expect(try read(10, .direct(port: 2, name: "Phone"))[2]?.label == "Phone")
@@ -75,7 +75,7 @@ struct USBConnectionCacheTests {
             visit(1) { .direct(port: 1, name: "Phone") }
             return true
         }
-        #expect(initial?[1]?.label == "Phone")
+        #expect(initial?.ports[1]?.label == "Phone")
         let incomplete = cache.read { visit in
             visit(2) { .direct(port: 2, name: "Incomplete") }
             return false
@@ -86,14 +86,14 @@ struct USBConnectionCacheTests {
             visit(2) { .direct(port: 2, name: "Hub") }
             return true
         }
-        #expect(recovered?[1]?.label == "Phone")
-        #expect(recovered?[2]?.label == "Hub")
-        #expect(cache.read { _ in true }?.isEmpty == true)
+        #expect(recovered?.ports[1]?.label == "Phone")
+        #expect(recovered?.ports[2]?.label == "Hub")
+        #expect(cache.read { _ in true }?.ports.isEmpty == true)
         let removed = cache.read { visit in
             visit(1) { nil }
             return true
         }
-        #expect(removed?.isEmpty == true)
+        #expect(removed?.ports.isEmpty == true)
     }
 
     @Test
@@ -106,7 +106,7 @@ struct USBConnectionCacheTests {
             visit(20) { .behindHub }
             return true
         }
-        _ = tracker.resolve(connections: initial, report: sample)
+        _ = tracker.resolve(connections: initial?.ports, report: sample)
 
         let expanded = cache.read { visit in
             visit(20) { .direct(port: 2, name: "Child") }
@@ -114,18 +114,18 @@ struct USBConnectionCacheTests {
             visit(10) { nil }
             return true
         }
-        #expect(expanded?[2]?.label == "Hub 2, Hub 3")
-        #expect(tracker.resolve(connections: expanded, report: sample).outputs.first?.watts == 3.1)
+        #expect(expanded?.ports[2]?.label == "Hub 2, Hub 3")
+        #expect(tracker.resolve(connections: expanded?.ports, report: sample).outputs.first?.watts == 3.1)
 
         let swapped = cache.read { visit in
             visit(30) { .direct(port: 2, name: "Hub 2") }
             return true
         }
-        let waiting = tracker.resolve(connections: swapped, report: sample)
+        let waiting = tracker.resolve(connections: swapped?.ports, report: sample)
         #expect(waiting.outputs.isEmpty)
         #expect(waiting.pending == [.init(portIndex: 2, deviceName: "Hub 2")])
         let fresh = PortPowerReport([["PortIndex": 2, "Watts": 1200, "AccumulatorCount": 59]])
-        #expect(tracker.resolve(connections: swapped, report: fresh).outputs.first?.watts == 1.2)
+        #expect(tracker.resolve(connections: swapped?.ports, report: fresh).outputs.first?.watts == 1.2)
     }
 
     @Test
@@ -141,7 +141,7 @@ struct USBConnectionCacheTests {
         for tick in 0..<(24 * 60 * 20) {
             clock.time = TimeInterval(tick * 3)
             let id = UInt64(2 + tick % 10)
-            let ports = cache.read { visit in
+            let scan = cache.read { visit in
                 scans += 1
                 visit(1) {
                     stableLookups += 1
@@ -153,7 +153,7 @@ struct USBConnectionCacheTests {
                 }
                 return true
             }
-            if ports?.count != 2 || ports?[2]?.devices[id] != "New" { failures += 1 }
+            if scan?.ports.count != 2 || scan?.ports[2]?.devices[id] != "New" { failures += 1 }
         }
         #expect(failures == 0)
         #expect(scans == 28_800)

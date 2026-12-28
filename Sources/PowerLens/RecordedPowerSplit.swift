@@ -24,16 +24,18 @@ struct RecordedPowerSplit: Equatable, Sendable {
 }
 
 extension TelemetrySnapshot {
-    /// The USB total to save with this sample. Zero needs a complete read with
-    /// no device and no output. Nil while a new device is being measured, or
-    /// when the ports and the system load cannot describe the same moment.
+    /// Keep the unrounded total only when every attached port has a current
+    /// reading. An empty scan and explicit zero reports can both establish 0 W.
     var recordedUSBOutputW: Double? {
-        guard let ports = portPowerOutputs, pendingPortOutputs?.isEmpty != false else { return nil }
+        guard usbPowerCoverage == .complete, let ports = portPowerOutputs,
+              let systemLoadW, systemLoadW.isFinite, systemLoadW >= 0 else { return nil }
         let flow = PowerFlowReadings(snapshot: self)
         guard flow.systemPowerSource == .measured else { return nil }
         guard !ports.isEmpty else { return 0 }
-        guard flow.hasBalancedFlow, flow.rejectedDeviceTotalW == nil else { return nil }
-        return ports.reduce(0) { $0 + $1.watts }
+        let total = ports.reduce(0) { $0 + $1.watts }
+        guard flow.hasBalancedFlow, flow.rejectedDeviceTotalW == nil,
+              total > 0, total < systemLoadW else { return nil }
+        return total
     }
 }
 

@@ -239,6 +239,9 @@ struct HistoricalMeasurementTests {
         #expect(total(makeTelemetrySnapshot(systemLoadW: 20, portPowerOutputs: [])) == 0)
         // Too small to draw beside the Mac, but still a reading and not a gap.
         #expect(total(makeTelemetrySnapshot(systemLoadW: 20, portPowerOutputs: [port(0.04)])) == 0.04)
+        // Each port rounds to zero on screen, but together they exceed the raw system load.
+        #expect(total(makeTelemetrySnapshot(adapterInputPowerW: 0.08, systemLoadW: 0.08,
+                                            portPowerOutputs: [port(0.049), port(0.049)])) == nil)
         #expect(total(makeTelemetrySnapshot(systemLoadW: 20, portPowerOutputs: nil)) == nil)
         #expect(total(makeTelemetrySnapshot(systemLoadW: nil, portPowerOutputs: [])) == nil)
         #expect(total(makeTelemetrySnapshot(systemLoadW: nil, portPowerOutputs: [port(2)])) == nil)

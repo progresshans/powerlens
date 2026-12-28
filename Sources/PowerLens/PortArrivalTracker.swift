@@ -36,7 +36,7 @@ final class PortArrivalTracker: @unchecked Sendable {
     func resolve(
         connections: [Int: USBPortConnection]?,
         report: PortPowerReport
-    ) -> (outputs: [PortPowerOutput], pending: [PendingPortOutput]) {
+    ) -> (outputs: [PortPowerOutput], pending: [PendingPortOutput], reportedPorts: Set<Int>) {
         lock.lock()
         defer { lock.unlock() }
 
@@ -50,22 +50,31 @@ final class PortArrivalTracker: @unchecked Sendable {
             lastSamples = lastSamples.filter { present.contains($0.key) }
             stalePorts.formIntersection(present)
         }
+        var reportedPorts = Set<Int>()
         let outputs = report.samples.compactMap { sample -> PortPowerOutput? in
-            guard let port = sample.portIndex else { return sample.output(named: nil) }
+            guard let port = sample.portIndex else {
+                return sample.watts > 0 ? sample.output(named: nil) : nil
+            }
             if stalePorts.contains(port), let previous = lastSamples[port], sample.isSameMeasurement(as: previous) {
                 return nil
             }
             stalePorts.remove(port)
             lastSamples[port] = sample
             arrivals[port]?.hasReported = true
+            // An explicit zero completes the measurement without adding a
+            // device row or a strand to the live power diagram.
+            reportedPorts.insert(port)
+            guard sample.watts > 0 else { return nil }
             return sample.output(named: connections?[port]?.label)
         }
 
         let pending = arrivals
             .filter { !$0.value.hasReported && now - $0.value.firstSeen < window }
             .sorted { $0.key < $1.key }
-            .map { PendingPortOutput(portIndex: $0.key, deviceName: $0.value.connection.label) }
-        return (outputs, pending)
+            .compactMap { port, arrival in
+                arrival.connection.label.map { PendingPortOutput(portIndex: port, deviceName: $0) }
+            }
+        return (outputs, pending, reportedPorts)
     }
 
     private func updateConnections(_ connections: [Int: USBPortConnection], now: TimeInterval) {

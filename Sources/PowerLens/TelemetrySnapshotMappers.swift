@@ -91,7 +91,7 @@ struct LivePrecisionTelemetrySnapshotMapper {
     let adapterDetails: [String: Any]
     let smcPower: SMCPowerSnapshot?
     let environment: TelemetryReadEnvironment
-    var usbConnections: [Int: USBPortConnection]?
+    var usbConnections: USBConnectionScan?
     var portArrivals = PortArrivalTracker()
 
     func snapshot() throws -> TelemetrySnapshot {
@@ -116,12 +116,9 @@ struct LivePrecisionTelemetrySnapshotMapper {
             currentA: batteryCurrentA
         )
         let report = PortPowerReport(batteryRegistry[batteryKey(.powerOutDetails)])
-        let ports = portArrivals.resolve(connections: usbConnections, report: report)
-        // A missing power record alone cannot distinguish a disconnected
-        // port from a device still waiting for its first report. Preserve
-        // anonymous power-only outputs even when the USB scan is empty.
-        let hasObservation = !ports.outputs.isEmpty || !ports.pending.isEmpty
-            || (report.isComplete && usbConnections?.isEmpty == true)
+        let ports = portArrivals.resolve(connections: usbConnections?.ports, report: report)
+        let coverage = USBPowerCoverage(scan: usbConnections, report: report, reportedPorts: ports.reportedPorts)
+        let hasObservation = coverage == .complete || !ports.outputs.isEmpty || !ports.pending.isEmpty
         let frontmostApp = environment.frontmostApplication
 
         return TelemetrySnapshot(
@@ -212,7 +209,8 @@ struct LivePrecisionTelemetrySnapshotMapper {
             frontmostAppBundleID: frontmostApp?.bundleIdentifier,
             frontmostAppName: frontmostApp?.localizedName,
             portPowerOutputs: hasObservation ? ports.outputs : nil,
-            pendingPortOutputs: ports.pending
+            pendingPortOutputs: ports.pending,
+            usbPowerCoverage: coverage
         )
     }
 

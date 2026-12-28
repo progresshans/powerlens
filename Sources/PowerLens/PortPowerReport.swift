@@ -1,5 +1,20 @@
 import Foundation
 
+enum USBPowerCoverage: String, Codable, Sendable {
+    case complete, partial, scanFailed
+
+    init(scan: USBConnectionScan?, report: PortPowerReport, reportedPorts: Set<Int>) {
+        guard let scan else {
+            self = .scanFailed
+            return
+        }
+        // A power-only attachment is invisible until its first report, which
+        // can take about a minute. Count it even without a registry entry.
+        self = report.isComplete && !scan.hasUnmappedDevices && scan.ports.keys.allSatisfy(reportedPorts.contains)
+            ? .complete : .partial
+    }
+}
+
 /// A single PowerOutDetails read. Connection identity and freshness metadata
 /// stay here and in the tracker, never in the exported telemetry model.
 struct PortPowerReport {
@@ -52,12 +67,15 @@ struct PortPowerReport {
             // their order. Count identical duplicates once and omit conflicts.
             if let port = sample.portIndex {
                 if let previous = byPort[port] {
+                    // Identical duplicates still render once. Neither kind of
+                    // duplicate can certify a complete total for history.
+                    complete = false
                     if previous != sample { conflicts.insert(port) }
                     continue
                 }
                 byPort[port] = sample
             }
-            if sample.watts > 0 { parsed.append(sample) }
+            parsed.append(sample)
         }
         samples = parsed.filter { $0.portIndex.map(conflicts.contains) != true }
         isComplete = complete && conflicts.isEmpty

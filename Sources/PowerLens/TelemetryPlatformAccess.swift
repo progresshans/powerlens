@@ -20,7 +20,7 @@ protocol TelemetryPlatformAccessing {
     func readBatteryRegistry() -> [String: Any]
     /// Direct USB connections keyed by PowerOutDetails' PortIndex.
     /// Nil means the registry scan failed, not that every port disconnected.
-    func readUSBConnectionsByPort() -> [Int: USBPortConnection]?
+    func readUSBConnectionsByPort() -> USBConnectionScan?
     func readEnvironment() -> TelemetryReadEnvironment
 }
 
@@ -88,7 +88,7 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
         return dictionary
     }
 
-    func readUSBConnectionsByPort() -> [Int: USBPortConnection]? {
+    func readUSBConnectionsByPort() -> USBConnectionScan? {
         usbConnections.read { visit in
             var iterator: io_iterator_t = 0
             guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &iterator)
@@ -138,9 +138,8 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
             if type.map(USBPortDeviceNames.isUSBDRD) == true {
                 let number = IORegistryEntryCreateCFProperty(entry, "port-number" as CFString, kCFAllocatorDefault, 0)?
                     .takeRetainedValue() as? Data
-                guard let port = number.flatMap(USBPortDeviceNames.portNumber),
-                      let name = usbDeviceName(device) else { return nil }
-                return .direct(port: port, name: name)
+                guard let port = number.flatMap(USBPortDeviceNames.portNumber) else { return nil }
+                return .direct(port: port, name: usbDeviceName(device))
             }
         }
         return nil
@@ -163,12 +162,16 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
 /// second speed interface later, while two phones can have the same name.
 /// Keep these transient IDs out of telemetry snapshots and history.
 struct USBPortConnection: Sendable {
-    var devices: [UInt64: String] = [:]
+    // The registry ID identifies an attachment even before it has a name.
+    var devices: [UInt64: String?] = [:]
 
-    var label: String { USBPortDeviceNames.label(Array(devices.values)) }
+    var label: String? {
+        let names = devices.values.compactMap { $0 }
+        return names.isEmpty ? nil : USBPortDeviceNames.label(names)
+    }
 
     func sharesDevice(with previous: Self) -> Bool {
-        devices.keys.contains { previous.devices[$0] != nil }
+        devices.keys.contains { previous.devices.keys.contains($0) }
     }
 }
 
