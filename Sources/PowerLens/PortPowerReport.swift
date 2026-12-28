@@ -74,6 +74,10 @@ struct PortPowerReport {
                     continue
                 }
                 byPort[port] = sample
+            } else {
+                // Keep the live reading. Without an index it may duplicate
+                // another port, so it cannot establish a total or a zero.
+                complete = false
             }
             parsed.append(sample)
         }

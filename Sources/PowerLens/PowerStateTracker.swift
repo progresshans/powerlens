@@ -41,8 +41,10 @@ struct ConfirmedPowerDeliveryShortfall: Equatable, Sendable {
             guard let coverage = snapshot.usbPowerCoverage, coverage != .scanFailed,
                   let ports = snapshot.portPowerOutputs, !ports.isEmpty,
                   let rawInput = snapshot.adapterInputPowerW, let total = snapshot.systemLoadW,
-                  let outputMW = Int(exactly: (ports.reduce(0) { $0 + $1.watts } * 1_000).rounded()),
                   let deficitMW = Int(exactly: (deficitW * 1_000).rounded()) else { return nil }
+            // Only distinct, identified ports can contribute to a minimum.
+            let knownW = ports.lazy.filter { $0.portIndex != nil }.reduce(0) { $0 + $1.watts }
+            guard let outputMW = Int(exactly: (knownW * 1_000).rounded()), outputMW > 0 else { return nil }
             let flow = PowerFlowReadings(snapshot: snapshot)
             guard flow.state == .underpowered, flow.systemPowerSource == .measured,
                   let split = flow.deviceSplit, let input = flow.inputPower else { return nil }

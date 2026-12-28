@@ -212,6 +212,35 @@ struct USBPowerTelemetryTests {
     }
 
     @Test
+    func unnumberedReadingsCannotCertifyATotalOrInflateTheKnownMinimum() throws {
+        let io = Platform()
+        io.powered = true
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        let unnumbered = ["Watts": 3900]
+        let original = L10n.tr("diag.powerDeliveryShortfall.message", "19.0W", "24.3W")
+        for records in [[unnumbered], [unnumbered, unnumbered], [["Watts": 0]]] {
+            io.records = records
+            let s = try reader.readSnapshot()
+            #expect(s.recordedUSBOutputW == nil)
+            #expect(s.diagnostics.first { $0.kind == .powerDeliveryShortfall }?.message == original)
+        }
+
+        for known in [3900, 7800] {
+            let numbered = ["PortIndex": 1, "Watts": known]
+            io.records = [numbered, unnumbered]
+            let s = try reader.readSnapshot()
+            #expect(s.portPowerOutputs?.count == 2)
+            #expect(s.recordedUSBOutputW == nil)
+            let minimum = L10n.tr("diag.powerDeliveryShortfall.partialUSB", "19.0W", "24.3W",
+                                  known == 3900 ? "3.9W" : "7.8W")
+            let suggestion = known == 3900 ? "" : " " + L10n.text("diag.powerDeliveryShortfall.usbAdvice")
+            #expect(s.diagnostics.first { $0.kind == .powerDeliveryShortfall }?.message == minimum + suggestion)
+            io.records = [numbered]
+            #expect(try reader.readSnapshot().recordedUSBOutputW == Double(known) / 1000)
+        }
+    }
+
+    @Test
     func aFailedPortWalkIsDifferentFromAnEmptyBus() throws {
         let io = Platform()
         let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
