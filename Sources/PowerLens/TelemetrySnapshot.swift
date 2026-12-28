@@ -187,6 +187,8 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
     /// USB devices plugged in moments ago whose power macOS has not reported
     /// yet. Not saved in history.
     private(set) var pendingPortOutputs: [PendingPortOutput]?
+    /// Live-only confidence in the total, independent of the UI measuring window.
+    private(set) var usbPowerCoverage: USBPowerCoverage?
 
     var batteryPowerIsDerived: Bool {
         batteryPowerSource?.isDerived == true
@@ -228,7 +230,8 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
         frontmostAppName: String?,
         chargingPolicyStatus: ObservedChargingPolicyStatus? = nil,
         portPowerOutputs: [PortPowerOutput]? = nil,
-        pendingPortOutputs: [PendingPortOutput]? = nil
+        pendingPortOutputs: [PendingPortOutput]? = nil,
+        usbPowerCoverage: USBPowerCoverage? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -266,6 +269,9 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
         self.chargingPolicyStatus = chargingPolicyStatus
         self.portPowerOutputs = portPowerOutputs
         self.pendingPortOutputs = pendingPortOutputs
+        self.usbPowerCoverage = usbPowerCoverage ?? portPowerOutputs.map { _ in
+            pendingPortOutputs?.isEmpty == false ? .partial : .complete
+        }
     }
 
     func withChargingPolicyStatus(
@@ -296,6 +302,7 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
         copy.estimatedChargeCompletion = nil
         copy.portPowerOutputs = nil
         copy.pendingPortOutputs = nil
+        copy.usbPowerCoverage = nil
         return copy
     }
 }

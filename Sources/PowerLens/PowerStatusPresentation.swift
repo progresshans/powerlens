@@ -18,6 +18,7 @@ struct PowerStatusPresentation: Equatable, Sendable {
     let capsuleSymbol: String
     let title: String
     let subtitle: String
+    private(set) var spokenSubtitle: String?
 
     init(tone: StatusTone, capsuleTitle: String, capsuleSymbol: String, title: String, subtitle: String) {
         self.tone = tone
@@ -40,8 +41,11 @@ struct PowerStatusPresentation: Equatable, Sendable {
             } else {
                 title = snapshot.statusHeadline(resolvedState: resolvedState)
             }
-            if let macPower {
-                subtitle = L10n.tr("status.subtitle.macUsing", macPower.formatted)
+            if let split = readings.deviceSplit, split.isPartial {
+                subtitle = split.summary()
+                spokenSubtitle = split.summary(spoken: true)
+            } else if let macPower {
+                subtitle = L10n.tr("status.subtitle.macUsing", macPower.spoken)
             } else {
                 subtitle = snapshot.statusSubheadline(resolvedState: resolvedState)
             }
@@ -99,10 +103,15 @@ struct PowerStatusPresentation: Equatable, Sendable {
             if readings.state == .charging,
                let macPower,
                let battery = readings.batteryPower {
-                if let devices = readings.deviceSplit?.devices {
-                    subtitle = L10n.tr(
-                        "status.subtitle.chargingWithDevices", macPower.formatted, devices.formatted, battery.formatted
-                    )
+                if let split = readings.deviceSplit {
+                    subtitle = split.summary(charging: battery.formatted)
+                    if split.isPartial {
+                        spokenSubtitle = split.summary(charging: battery.formatted, spoken: true)
+                    }
+                } else if macPower.bound != nil {
+                    let key = "status.subtitle.chargingPartial"
+                    subtitle = L10n.tr(key, macPower.formatted, battery.formatted)
+                    spokenSubtitle = L10n.tr(key, macPower.spoken, battery.formatted)
                 } else {
                     subtitle = L10n.tr("status.subtitle.chargingSplit", macPower.formatted, battery.formatted)
                 }

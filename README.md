@@ -89,9 +89,9 @@ Power sensors on a Mac update at slightly different moments, so raw readings rar
 
 With **More Precise** active, the live flow separates power supplied to USB-C devices from the Mac's own use when the readings allow it. **USB Ports** combines the outputs into one strand. **Show Details** lists individual ports and available device names. A newly connected device can show **Measuring** for up to 90 seconds while macOS averages its first reading. A port without a USB data connection can still report power.
 
-A sustained power warning also shows how much goes to USB devices. If that is more than the shortfall, PowerLens suggests powering them separately.
+The Dashboard and History charts open in **Overview**, which shows total system load including USB output. Choose **Mac · USB** to see the two separately. A sustained power warning also shows how much goes to USB devices. If that is more than the shortfall, PowerLens suggests powering them separately.
 
-Power delivery warnings and the last-hour chart use the total system load, including USB output. History retains the underlying system readings. Per-port data stays in the live display.
+macOS does not report how much power some hubs and other devices draw. PowerLens then shows limits instead of exact values. If the total is 24.3W and only one port reports 7.8W, you see **Mac ≤ 16.5W** and **USB Ports ≥ 7.8W**. The separate charts stay blank while such a device is connected. The Mac card shows how many readings its hourly average used. Older and summarized history shows only the total.
 
 A reading PowerLens cannot get is shown as unknown, never as a healthy default. Battery power calculated from current and voltage is marked with `≈`.
 

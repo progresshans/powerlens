@@ -83,6 +83,7 @@ struct DashboardMetricCard<Visual: View>: View {
     let systemImage: String
     let iconTint: Color
     let value: String
+    var spokenValue: String?
     var unit: String?
     var trailingNote: String?
     let caption: String
@@ -106,6 +107,7 @@ struct DashboardMetricCard<Visual: View>: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(value)
+                    .accessibilityLabel(spokenValue ?? value)
                     .font(.system(size: 28, weight: .semibold))
                     .monospacedDigit()
                     .lineLimit(1)

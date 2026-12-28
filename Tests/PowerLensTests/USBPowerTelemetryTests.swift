@@ -25,6 +25,7 @@ struct USBPowerTelemetryTests {
         #expect(replacement.portPowerOutputs == [])
         #expect(replacement.pendingPortOutputs == [.init(portIndex: 2, deviceName: "Hub")])
         #expect(replacement.primaryDisplayedPower?.watts == 20)
+        #expect(RecordedPowerSplit(snapshot: replacement) == nil)
 
         io.records = nil
         let waiting = try reader.readSnapshot()
@@ -34,6 +35,50 @@ struct USBPowerTelemetryTests {
         #expect(fresh.pendingPortOutputs == [])
         #expect(fresh.portPowerOutputs?.first?.deviceName == "Hub")
         #expect(fresh.primaryDisplayedPower?.watts == 18.7)
+    }
+
+    @Test
+    func disconnectKeepsTheMacLineWhileAReplacementWaitsForItsOwnReading() throws {
+        let io = Platform()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        func read() throws -> RecordedPowerSplit? {
+            RecordedPowerSplit(snapshot: try reader.readSnapshot())
+        }
+        let macOnly = try #require(RecordedPowerSplit(systemW: 20, usbW: 0))
+        #expect(try read() == macOnly)
+        io.devices = [2: .init(devices: [1: "Phone"])]
+        #expect(try read() == nil)
+        io.records = [["PortIndex": 2, "Watts": 7800, "AccumulatorCount": 119]]
+        #expect(try read() == RecordedPowerSplit(systemW: 20, usbW: 7.8))
+        io.devices = [:]
+        // macOS still exposes the disconnected phone's last reading.
+        #expect(try read() == macOnly)
+        io.records = nil
+        #expect(try read() == macOnly)
+
+        // Power-only devices can report output without a USB product name.
+        io.records = [["PortIndex": 1, "Watts": 1200]]
+        #expect(try read() == RecordedPowerSplit(systemW: 20, usbW: 1.2))
+    }
+
+    @Test
+    func unavailableOrUnresolvedPortsMustNotBecomeZeroWatts() throws {
+        let io = Platform()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        io.devices = nil
+        #expect(try reader.readSnapshot().portPowerOutputs == nil)
+        io.devices = [2: .init(devices: [1: "Dock"])]
+        // Already attached at launch, so there is no pending row to guard on.
+        let dock = try reader.readSnapshot()
+        #expect(dock.pendingPortOutputs == [])
+        #expect(RecordedPowerSplit(snapshot: dock) == nil)
+        io.devices = [:]
+        io.records = "malformed"
+        #expect(try reader.readSnapshot().portPowerOutputs == nil)
+        io.records = [["PortIndex": 2, "Watts": 500], ["PortIndex": 2, "Watts": 800]]
+        #expect(try reader.readSnapshot().portPowerOutputs == nil)
+        io.records = [["PortIndex": 2, "Watts": 0]]
+        #expect(try RecordedPowerSplit(snapshot: reader.readSnapshot())?.usbW == 0)
     }
 
     @Test
@@ -88,18 +133,260 @@ struct USBPowerTelemetryTests {
         #expect(ports.outputs.first?.deviceName == nil)
     }
 
+    @Test
+    func everyAttachedPortMustReportEvenAfterTheMeasuringWindow() async throws {
+        let io = Platform()
+        let clock = Clock()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC(),
+                                                 portArrivals: PortArrivalTracker(uptime: { clock.now }))
+        let phone = ["PortIndex": 1, "Watts": 7800]
+        let hub = ["PortIndex": 2, "Watts": 1200]
+        io.devices = [1: .init(devices: [11: "Phone"]), 2: .init(devices: [12: "Hub"])]
+        io.records = [phone]
+        let preattached = try reader.readSnapshot()
+        #expect(preattached.pendingPortOutputs == [])
+        #expect(preattached.portPowerOutputs?.first?.watts == 7.8)
+        #expect(preattached.recordedUSBOutputW == nil)
+        io.devices?[2] = nil
+        #expect(try reader.readSnapshot().recordedUSBOutputW == 7.8)
+        io.devices?[2] = .init(devices: [13: "Hub"])
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+        clock.now = 91
+        let expired = try reader.readSnapshot()
+        #expect(expired.pendingPortOutputs == [])
+        #expect(expired.recordedUSBOutputW == nil)
+        for s in [preattached, expired] {
+            let graph = PowerFlowGraph(model: .init(snapshot: s))
+            #expect(graph.destinations.map(\.value) == ["≤\u{2009}12.2W", "≥\u{2009}7.8W"])
+        }
+        io.records = [phone, hub]
+        let known = try reader.readSnapshot()
+        #expect(known.recordedUSBOutputW == 9)
+        io.records = [phone]
+        let dropped = try reader.readSnapshot()
+        #expect(dropped.recordedUSBOutputW == nil)
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"))
+        for s in [preattached, expired, known, dropped] { try await store.append(s) }
+        let rows = try await store.loadRecentRecords(since: .distantPast)
+        #expect(rows.map(\.usbOutputW) == [nil, nil, 9, nil])
+    }
+
+    @Test
+    func zeroIsAReportButNeverAddsARowToTheLiveDiagram() throws {
+        let io = Platform()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        _ = try reader.readSnapshot()
+        io.devices = [1: .init(devices: [11: "Dock"])]
+        io.records = [["PortIndex": 1, "Watts": 0]]
+        let zero = try reader.readSnapshot()
+        #expect(zero.recordedUSBOutputW == 0)
+        #expect(zero.portPowerOutputs == [])
+        #expect(zero.pendingPortOutputs == [])
+        io.records = nil
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+        io.records = [["PortIndex": 1, "Watts": 0], ["PortIndex": 3, "Watts": 4500]]
+        let mixed = try reader.readSnapshot()
+        #expect(mixed.recordedUSBOutputW == 4.5)
+        #expect(mixed.portPowerOutputs?.map(\.portIndex) == [3])
+    }
+
+    @Test
+    func anIncompletePowerReportOrScanCanNeverProduceASavedTotal() throws {
+        let io = Platform()
+        let phone = ["PortIndex": 1, "Watts": 7800]
+        let dock = ["PortIndex": 2, "Watts": 1200]
+        for reports in [[phone, phone], [phone, dock, ["PortIndex": 2, "Watts": 1500]],
+                        [phone, ["PortIndex": 2, "Watts": -1]]] {
+            io.records = reports
+            let s = try LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC()).readSnapshot()
+            #expect(s.portPowerOutputs?.map(\.watts) == [7.8])
+            #expect(s.recordedUSBOutputW == nil)
+        }
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        io.devices = [1: .init(devices: [11: "Phone"])]
+        io.records = [phone]
+        #expect(try reader.readSnapshot().recordedUSBOutputW == 7.8)
+        io.devices = nil
+        let failed = try reader.readSnapshot()
+        #expect(failed.recordedUSBOutputW == nil)
+        #expect(!PowerFlowGraph(model: .init(snapshot: failed)).hasPartialUSB)
+        io.devices = [1: .init(devices: [12: "Replacement"])]
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+    }
+
+    @Test
+    func unnumberedReadingsCannotCertifyATotalOrInflateTheKnownMinimum() throws {
+        let io = Platform()
+        io.powered = true
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        let unnumbered = ["Watts": 3900]
+        let original = L10n.tr("diag.powerDeliveryShortfall.message", "19.0W", "24.3W")
+        for records in [[unnumbered], [unnumbered, unnumbered], [["Watts": 0]]] {
+            io.records = records
+            let s = try reader.readSnapshot()
+            #expect(s.recordedUSBOutputW == nil)
+            #expect(s.diagnostics.first { $0.kind == .powerDeliveryShortfall }?.message == original)
+        }
+
+        for known in [3900, 7800] {
+            let numbered = ["PortIndex": 1, "Watts": known]
+            io.records = [numbered, unnumbered]
+            let s = try reader.readSnapshot()
+            #expect(s.portPowerOutputs?.count == 2)
+            #expect(s.recordedUSBOutputW == nil)
+            let graph = PowerFlowGraph(model: .init(snapshot: s))
+            #expect(graph.destinations.map(\.value) == (known == 3900
+                ? ["≤\u{2009}20.4W", "≥\u{2009}3.9W"]
+                : ["≤\u{2009}16.5W", "≥\u{2009}7.8W"]))
+            let minimum = L10n.tr("diag.powerDeliveryShortfall.partialUSB", "19.0W", "24.3W",
+                                  known == 3900 ? "3.9W" : "7.8W")
+            let suggestion = known == 3900 ? "" : " " + L10n.text("diag.powerDeliveryShortfall.usbAdvice")
+            #expect(s.diagnostics.first { $0.kind == .powerDeliveryShortfall }?.message == minimum + suggestion)
+            io.records = [numbered]
+            #expect(try reader.readSnapshot().recordedUSBOutputW == Double(known) / 1000)
+        }
+    }
+
+    @Test
+    func onlyAnAttachedDeviceWithoutAReadingLimitsTheMac() throws {
+        let io = Platform()
+        // A new reader treats every device as already attached at launch.
+        func shown() throws -> (mac: String?, partial: Bool, saved: Double?) {
+            let s = try LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC()).readSnapshot()
+            let graph = PowerFlowGraph(model: .init(snapshot: s))
+            return (graph.destinations.first?.value, graph.hasPartialUSB, s.recordedUSBOutputW)
+        }
+        // Nothing is attached, so an unreadable report has no device to explain.
+        for records in ["malformed", [["Watts": 0]], [["PortIndex": 1, "Watts": -1]]] as [Any] {
+            io.records = records
+            let empty = try shown()
+            #expect(empty.mac == "20.0W" && !empty.partial && empty.saved == nil)
+        }
+        let phone = ["PortIndex": 3, "Watts": 76]
+        io.devices = [2: .init(devices: [1: "Hub"])]
+        for records in [nil, [phone]] as [Any?] {
+            io.records = records
+            let hub = try shown()
+            #expect(hub.mac == "≤\u{2009}20.0W" && hub.partial && hub.saved == nil)
+        }
+        io.scan = .init(hasUnmappedDevices: true)
+        io.records = nil
+        let tunneled = try shown()
+        #expect(tunneled.mac == "≤\u{2009}20.0W" && tunneled.partial && tunneled.saved == nil)
+        io.scan = .init(ports: [3: .init(devices: [2: "Phone"])])
+        io.records = [phone]
+        let measured = try shown()
+        #expect(measured.mac == "19.9W" && !measured.partial && measured.saved == 0.076)
+    }
+
+    @Test
+    func aFailedPortWalkIsDifferentFromAnEmptyBus() throws {
+        let io = Platform()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        let cache = USBConnectionCache()
+        io.scan = cache.read { visit in
+            visit(1) { nil }
+            return true
+        }
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+        io.records = [["PortIndex": 1, "Watts": 4250]]
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+    }
+
+    @Test
+    func aKnownPortWithoutANameStillNeedsAReportAndHubChildrenDoNot() throws {
+        let io = Platform()
+        let cache = USBConnectionCache()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        io.scan = cache.read { visit in
+            visit(1) { .direct(port: 2, name: nil) }
+            visit(2) { .behindHub }
+            return true
+        }
+        #expect(io.scan?.ports.count == 1)
+        #expect(try reader.readSnapshot().recordedUSBOutputW == nil)
+        io.records = [["PortIndex": 2, "Watts": 2200]]
+        let before = try reader.readSnapshot()
+        #expect(before.portPowerOutputs?.first?.deviceName == nil)
+        #expect(before.recordedUSBOutputW == 2.2)
+        io.scan = cache.read { visit in
+            visit(1) { .direct(port: 2, name: "Hub") }
+            visit(2) { .behindHub }
+            return true
+        }
+        let named = try reader.readSnapshot()
+        #expect(named.recordedUSBOutputW == 2.2)
+        #expect(named.portPowerOutputs?.first?.deviceName == "Hub")
+        #expect(named.historySnapshot.usbPowerCoverage == nil)
+    }
+
+    @Test
+    func recheckingAStillPresentIDKeepsCoverageWhenOnlyTheNameFails() throws {
+        let io = Platform()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        let clock = Clock()
+        let cache = USBConnectionCache(uptime: { clock.now })
+        io.records = [["PortIndex": 1, "Watts": 7800]]
+        for t: TimeInterval in [0, 60, 120, 600] {
+            clock.now = t
+            io.scan = cache.read { visit in
+                visit(1) { t == 120 ? nil : .direct(port: 1, name: t == 0 ? "Phone" : nil) }
+                return true
+            }
+            let s = try reader.readSnapshot()
+            #expect(s.recordedUSBOutputW == 7.8)
+            #expect(s.portPowerOutputs?.first?.deviceName == "Phone")
+        }
+    }
+
+    @Test
+    func shortfallUsesTheSamePortCoverageAsStorage() throws {
+        let io = Platform()
+        io.powered = true
+        io.devices = [1: .init(devices: [11: "Phone"]), 2: .init(devices: [12: "Hub"])]
+        let phone = ["PortIndex": 1, "Watts": 7800]
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        var tracker = PowerStateTracker(configuration: .init(transientAssistGrace: 0, shortfallEvidenceConfirmation: 0))
+        func warning() throws -> String {
+            let s = try reader.readSnapshot()
+            let state = tracker.resolve(s)
+            return try #require(s.diagnostics(resolvedState: state).first { $0.kind == .powerDeliveryShortfall }).message
+        }
+
+        io.records = [phone]
+        let suggestion = L10n.text("diag.powerDeliveryShortfall.usbAdvice")
+        let minimum = L10n.tr("diag.powerDeliveryShortfall.partialUSB", "19.0W", "24.3W", "7.8W")
+        #expect(try warning() == minimum + " " + suggestion)
+        io.records = [phone, ["PortIndex": 2, "Watts": -1]]
+        #expect(try warning() == minimum + " " + suggestion)
+        io.records = [phone, ["PortIndex": 2, "Watts": 0]]
+        #expect(try warning() == L10n.tr("diag.powerDeliveryShortfall.withUSB", "19.0W", "24.3W", "7.8W")
+            + " " + suggestion)
+        io.devices = nil
+        #expect(try warning() == L10n.tr("diag.powerDeliveryShortfall.message", "19.0W", "24.3W"))
+    }
+
+    private final class Clock: @unchecked Sendable {
+        var now: TimeInterval = 0
+    }
+
     private struct NoSMC: SMCPowerSnapshotReading {
         func readSnapshot() throws -> SMCPowerSnapshot { throw TelemetryReadError.unavailable }
     }
 
     private final class Platform: TelemetryPlatformAccessing {
         var devices: [Int: USBPortConnection]? = [:]
+        var scan: USBConnectionScan?
         var records: Any?
         var registryAvailable = true
+        var powered = false
         var scans = 0
 
         func readPowerSourceDescription() -> [String: Any] {
-            [kIOPSPowerSourceStateKey: kIOPMBatteryPowerKey]
+            [kIOPSPowerSourceStateKey: powered ? kIOPMACPowerKey : kIOPMBatteryPowerKey]
         }
 
         func readBatteryRegistry() -> [String: Any] {
@@ -108,16 +395,21 @@ struct USBPowerTelemetryTests {
                 "ExternalConnected": false, "Voltage": 12_500, "Amperage": -1600,
                 "PowerTelemetryData": ["BatteryPower": -20_000, "SystemLoad": 20_000, "SystemPowerIn": 0],
             ]
+            if powered {
+                registry["ExternalConnected"] = true
+                registry["Amperage"] = -424
+                registry["PowerTelemetryData"] = ["BatteryPower": -5300, "SystemLoad": 24_300, "SystemPowerIn": 19_000]
+            }
             registry["PowerOutDetails"] = records
             return registry
         }
 
-        func readUSBConnectionsByPort() -> [Int: USBPortConnection]? {
+        func readUSBConnectionsByPort() -> USBConnectionScan? {
             scans += 1
-            return devices
+            return scan ?? devices.map { USBConnectionScan(ports: $0) }
         }
 
-        func readAdapterDetails() -> [String: Any] { [:] }
+        func readAdapterDetails() -> [String: Any] { powered ? ["Watts": 20] : [:] }
         func readEnvironment() -> TelemetryReadEnvironment {
             .init(lowPowerModeEnabled: false, thermalState: .nominal, frontmostApplication: nil)
         }

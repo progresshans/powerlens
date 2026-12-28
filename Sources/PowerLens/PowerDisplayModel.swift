@@ -1,12 +1,36 @@
 import Foundation
 
 struct DisplayedPowerMeasurement: Equatable, Sendable {
+    /// Keep the balanced route weight separate from an outward-rounded
+    /// limit. A limit need not equal the nearest tenth used for the ribbon.
+    enum Bound: Equatable, Sendable {
+        case atMost(Double)
+        case atLeast(Double)
+
+        var formatted: String {
+            switch self {
+            case .atMost(let value): "≤\u{2009}" + Formatters.power(value)
+            case .atLeast(let value): "≥\u{2009}" + Formatters.power(value)
+            }
+        }
+
+        var spoken: String {
+            switch self {
+            case .atMost(let value): L10n.tr("flow.value.atMost", Formatters.power(value))
+            case .atLeast(let value): L10n.tr("flow.value.atLeast", Formatters.power(value))
+            }
+        }
+    }
+
     let watts: Double
     let isApproximate: Bool
+    var bound: Bound?
 
     var formatted: String {
-        Formatters.power(watts)
+        bound?.formatted ?? Formatters.power(watts)
     }
+
+    var spoken: String { bound?.spoken ?? formatted }
 }
 
 extension TelemetrySnapshot {
@@ -377,10 +401,9 @@ extension TelemetrySnapshot {
         return managedChargingHeadline(for: managedState) != nil
     }
 
-    /// What the Mac itself uses, as the flow's Mac node shows it: power going
-    /// out to connected USB-C devices is not counted.
+    /// The Mac's number from the live diagram, without the sign for a limit.
     var primaryDisplayedPower: DisplayedPowerMeasurement? {
-        PowerFlowReadings(snapshot: self).macPower
+        PowerFlowReadings(snapshot: self).menuBarPower
     }
 
     var menuBarTitle: String {

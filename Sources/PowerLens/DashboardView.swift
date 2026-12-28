@@ -87,10 +87,12 @@ struct DashboardView: View {
         let status = presentation.status
         let battery = presentation.battery
         let mac = presentation.macPower?.formatted ?? L10n.text("common.none")
+        let spokenMac = presentation.macPower?.bound?.spoken ?? mac
 
         return VStack(alignment: .leading, spacing: 6) {
             StatusCapsule(title: status.capsuleTitle, systemImage: status.capsuleSymbol, tone: status.tone)
             Text(L10n.tr("sidebar.status.detail", battery.value, mac))
+                .accessibilityLabel(L10n.tr("sidebar.status.detail", battery.value, spokenMac))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

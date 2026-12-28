@@ -135,7 +135,8 @@ extension TelemetrySnapshot {
         let total = Formatters.power(evidence.systemLoadW)
         let message: String
         if let output = evidence.usbOutput {
-            let usage = L10n.tr("diag.powerDeliveryShortfall.withUSB", input, total, Formatters.power(output.watts))
+            let key = output.isLowerBound ? "diag.powerDeliveryShortfall.partialUSB" : "diag.powerDeliveryShortfall.withUSB"
+            let usage = L10n.tr(key, input, total, Formatters.power(output.watts))
             message = output.suggestsSeparatePower
                 ? "\(usage) \(L10n.text("diag.powerDeliveryShortfall.usbAdvice"))"
                 : usage

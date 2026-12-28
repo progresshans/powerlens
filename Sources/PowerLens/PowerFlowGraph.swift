@@ -22,7 +22,10 @@ struct PowerFlowGraph: Equatable, Sendable {
         let endpoint: Endpoint
         let watts: Double?
         let value: String
+        let bound: DisplayedPowerMeasurement.Bound?
     }
+
+    var hasPartialUSB: Bool { destinations.contains { $0.bound != nil } }
 
     struct Link: Equatable, Sendable {
         let from: Endpoint
@@ -63,7 +66,7 @@ struct PowerFlowGraph: Equatable, Sendable {
             }
         }
         func node(_ model: PowerFlowEndpointModel) -> Node {
-            Node(endpoint: endpoint(model.role), watts: model.watts, value: model.value)
+            Node(endpoint: endpoint(model.role), watts: model.watts, value: model.value, bound: model.power?.bound)
         }
 
         var sources: [Node] = []

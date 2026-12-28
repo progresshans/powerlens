@@ -10,6 +10,7 @@ struct DashboardNowPage: View {
     let refresh: () -> Void
     let loadRecent: @MainActor () async throws -> [RecentPowerSample]
     @ObservedObject var recentHistory: RecentPowerHistoryModel
+    @State private var showsSplit = false
 
     private var recentPower: [RecentPowerSample] { recentHistory.samples }
 
@@ -17,6 +18,7 @@ struct DashboardNowPage: View {
         let status = presentation.status
         let readings = presentation.readings
         let graph = presentation.graph
+        let splitSeries = PowerSplitSeries(recent: recentPower)
 
         return VStack(alignment: .leading, spacing: 20) {
             DashboardPageHeader(
@@ -24,6 +26,7 @@ struct DashboardNowPage: View {
                 meta: { freshnessMeta(now: $0) },
                 title: status.title,
                 subtitle: status.subtitle,
+                spokenSubtitle: status.spokenSubtitle,
                 showsRefresh: true, refresh: refresh
             )
 
@@ -56,13 +59,13 @@ struct DashboardNowPage: View {
             HStack(alignment: .top, spacing: 16) {
                 batteryCard(snapshot, tile: presentation.battery)
                 chargerCard(usage: presentation.charger)
-                macCard(macPower: presentation.macPower)
+                macCard(macPower: presentation.macPower, series: splitSeries)
             }
             .fixedSize(horizontal: false, vertical: true)
             .opacity(presentation.isAwaitingSource ? 0.4 : 1)
 
             HStack(alignment: .top, spacing: 16) {
-                hourChartCard
+                hourChartCard(series: splitSeries)
                 insightsCard(snapshot, presentation: presentation)
                     .frame(width: 320)
             }
@@ -145,41 +148,48 @@ struct DashboardNowPage: View {
         }
     }
 
-    private func macCard(macPower: DisplayedPowerMeasurement?) -> some View {
-        let values = recentPower.compactMap(\.systemW)
-        let average = values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+    private func macCard(macPower: DisplayedPowerMeasurement?, series: PowerSplitSeries) -> some View {
+        let average = RecentPowerAverage(samples: recentPower, series: series)
 
         return DashboardMetricCard(
             title: L10n.text("ui.metric.macPower"),
             systemImage: "laptopcomputer",
             iconTint: LensPalette.mac,
             value: macPower?.formatted ?? L10n.text("common.none"),
+            spokenValue: macPower?.bound?.spoken,
+            trailingNote: recentHistory.hasReadFailure ? nil : average?.countLabel,
             caption: recentHistory.hasReadFailure ? L10n.text("tile.mac.historyUnavailable")
-                : average.map { L10n.tr("tile.mac.average", Formatters.power($0)) } ?? L10n.text("tile.mac.collecting")
+                : average?.caption ?? L10n.text("tile.mac.collecting")
         ) {
-            RecentPowerChart(samples: recentPower, showsInput: false, compact: true)
-                .frame(height: 24)
+            if average?.usesSplit == true {
+                PowerSplitChart(series: series, compact: true).frame(height: 24)
+            } else {
+                RecentPowerChart(samples: recentPower, showsInput: false, compact: true).frame(height: 24)
+            }
         }
     }
 
-    private var hourChartCard: some View {
+    private func hourChartCard(series: PowerSplitSeries) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(L10n.text("dashboard.lastHour"))
                     .font(.headline)
                 Spacer()
-                HStack(spacing: 14) {
-                    LegendItem(title: L10n.text("flow.node.charger"), color: LensPalette.charger)
-                    LegendItem(title: L10n.text("dashboard.lastHour.total"), color: LensPalette.mac)
+                if !series.points.isEmpty && !recentHistory.hasReadFailure {
+                    PowerSplitPicker(showsSplit: $showsSplit)
+                } else {
+                    totalLegend
                 }
             }
             if recentHistory.hasReadFailure {
                 Text(L10n.text("history.status.degraded.detail"))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 150, alignment: .center)
+            } else if showsSplit && !series.points.isEmpty {
+                PowerSplitChart(series: series).frame(height: 176)
             } else if recentPower.count >= 2 {
-                RecentPowerChart(samples: recentPower)
-                    .frame(height: 150)
+                if !series.points.isEmpty { totalLegend }
+                RecentPowerChart(samples: recentPower).frame(height: 150)
             } else {
                 Text(L10n.text("dashboard.lastHour.collecting"))
                     .foregroundStyle(.secondary)
@@ -189,6 +199,13 @@ struct DashboardNowPage: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .cardSurface()
+    }
+
+    private var totalLegend: some View {
+        HStack(spacing: 14) {
+            LegendItem(title: L10n.text("flow.node.charger"), color: LensPalette.charger)
+            LegendItem(title: L10n.text("dashboard.lastHour.total"), color: LensPalette.mac)
+        }
     }
 
     private func insightsCard(_ snapshot: TelemetrySnapshot, presentation: LivePowerPresentation) -> some View {

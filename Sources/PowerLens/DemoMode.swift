@@ -203,8 +203,8 @@ actor DemoHistoryStore: HistoryStoring {
         try await seeded().loadRecentRecords(since: cutoffDate)
     }
 
-    func append(_ snapshot: TelemetrySnapshot) async throws {
-        try await seeded().append(snapshot)
+    func append(record: StoredTelemetrySample) async throws {
+        try await seeded().append(record: record)
     }
 
     func purge(olderThan cutoffDate: Date, rollupBucketSeconds: Int?) async throws {

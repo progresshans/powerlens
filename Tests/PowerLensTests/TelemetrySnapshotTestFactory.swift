@@ -27,7 +27,8 @@ func makeTelemetrySnapshot(
     lowPowerModeEnabled: Bool = false,
     batteryTemperatureC: Double? = 30.2,
     portPowerOutputs: [PortPowerOutput]? = nil,
-    pendingPortOutputs: [PendingPortOutput]? = nil
+    pendingPortOutputs: [PendingPortOutput]? = nil,
+    usbPowerCoverage: USBPowerCoverage? = nil
 ) -> TelemetrySnapshot {
     TelemetrySnapshot(
         timestamp: timestamp,
@@ -63,6 +64,7 @@ func makeTelemetrySnapshot(
         frontmostAppName: "PowerLens",
         chargingPolicyStatus: chargingPolicyStatus,
         portPowerOutputs: portPowerOutputs,
-        pendingPortOutputs: pendingPortOutputs
+        pendingPortOutputs: pendingPortOutputs,
+        usbPowerCoverage: usbPowerCoverage
     )
 }

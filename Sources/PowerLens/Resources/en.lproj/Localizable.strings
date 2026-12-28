@@ -181,6 +181,7 @@
 "diag.powerDeliveryShortfall.title" = "The battery is covering the difference";
 "diag.powerDeliveryShortfall.message" = "Input is %@. Total power use is %@.";
 "diag.powerDeliveryShortfall.withUSB" = "Input is %@. Total use of %@ includes about %@ for USB.";
+"diag.powerDeliveryShortfall.partialUSB" = "Input is %@. Total use of %@ includes at least %@ for USB.";
 "diag.powerDeliveryShortfall.usbAdvice" = "Try powering USB devices separately.";
 "diag.temperatureHigh.title" = "Battery is hot";
 "diag.temperatureHigh.message" = "It’s %@ right now. Charging may slow down for a while.";
@@ -342,6 +343,13 @@
 
 "insights.chart.battery.title" = "Battery Level";
 "insights.chart.battery.subtitle" = "Charge over the selected range";
+"history.power.view" = "Power chart view";
+"history.power.overview" = "Overview";
+"history.power.split" = "Mac · USB";
+"history.power.measuredOnly" = "Measured intervals only";
+"history.power.averages" = "Average Mac use and USB output for paired readings";
+"tile.mac.count" = "Readings %@/%@";
+"tile.mac.splitAverage" = "1h Mac average %@";
 "insights.chart.power.title" = "Power Flow";
 "insights.chart.power.subtitle" = "Power in vs system load";
 "insights.chart.health.title" = "Battery Health";
@@ -410,6 +418,7 @@
 "status.title.charging" = "Charging the battery";
 "status.subtitle.chargingSplit" = "%@ goes to your Mac and %@ into the battery";
 "status.subtitle.chargingWithDevices" = "Mac %@ · USB %@ · Battery %@";
+"status.subtitle.chargingPartial" = "Mac %@ · Battery %@";
 "status.title.holding" = "The charger is enough";
 "status.subtitle.holding" = "The battery is resting at %@";
 "status.title.sourceTransition" = "Power source changed";
@@ -438,6 +447,10 @@
 "flow.node.devices" = "USB Ports";
 "ui.detail.usbPort" = "Port %@";
 "flow.value.measuring" = "Measuring";
+"flow.note.partialUSB" = "Power readings are missing for some USB devices.";
+"flow.partialSplit" = "Mac %1$@ · USB %2$@";
+"flow.value.atMost" = "at most %@";
+"flow.value.atLeast" = "at least %@";
 "flow.note.ofRated" = "%2$@ of %1$@ max";
 "flow.note.mac" = "What your Mac uses";
 "flow.note.devices" = "Going out through USB-C";

@@ -21,16 +21,17 @@ enum PowerFlowEndpointRole: Equatable, Sendable {
 
 struct PowerFlowEndpointModel: Equatable, Sendable {
     let role: PowerFlowEndpointRole
-    let watts: Double?
+    let power: DisplayedPowerMeasurement?
+    var watts: Double? { power?.watts }
+
     /// A device just plugged in whose power macOS has not reported yet.
     var isMeasuring = false
     var value: String {
         if isMeasuring {
             return L10n.text("flow.value.measuring")
         }
-        return watts.map(Formatters.power) ?? L10n.text("common.none")
+        return power?.formatted ?? L10n.text("common.none")
     }
-
 }
 
 struct PowerFlowRouteModel: Equatable, Sendable {
@@ -91,9 +92,9 @@ struct PowerFlowPresentationModel: Equatable, Sendable {
         // that takes nothing off the Mac.
         var destinations = [system]
         if let devices = readings.deviceSplit?.devices {
-            destinations.append(PowerFlowEndpointModel(role: .devices, watts: devices.watts))
+            destinations.append(endpoint(devices, role: .devices))
         } else if !pending.isEmpty {
-            destinations.append(PowerFlowEndpointModel(role: .devices, watts: nil, isMeasuring: true))
+            destinations.append(PowerFlowEndpointModel(role: .devices, power: nil, isMeasuring: true))
         }
 
         guard readings.hasBalancedFlow else {
@@ -120,6 +121,6 @@ struct PowerFlowPresentationModel: Equatable, Sendable {
     }
 
     private static func endpoint(_ power: DisplayedPowerMeasurement?, role: PowerFlowEndpointRole) -> PowerFlowEndpointModel {
-        PowerFlowEndpointModel(role: role, watts: power?.watts)
+        PowerFlowEndpointModel(role: role, power: power)
     }
 }

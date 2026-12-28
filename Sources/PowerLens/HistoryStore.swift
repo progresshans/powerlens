@@ -1,10 +1,13 @@
 import Foundation
+import OSLog
 import SQLite3
 
 actor HistoryStore: HistoryStoring {
     // Three nominal one-minute saves. Longer gaps give no evidence of awake time.
-    private static let maximumAwakeGapSeconds = 180
+    static let maximumAwakeGapSeconds = 180
     private let databaseURL: URL
+    private static let logger = Logger(subsystem: "com.progresshans.powerlens", category: "History")
+    private var loggedUSBIndexFailure = false
 
     init(databaseURL: URL? = nil) {
         if let databaseURL {
@@ -110,11 +113,11 @@ actor HistoryStore: HistoryStoring {
 
         sqlite3_bind_int64(statement, 1, sqlite3_int64(cutoffDate.timeIntervalSince1970.rounded(.down)))
 
-        var snapshots: [StoredTelemetrySample] = []
+        var samples: [StoredTelemetrySample] = []
         var result = sqlite3_step(statement)
         while result == SQLITE_ROW {
-            if let snapshot = try snapshot(from: statement), snapshot.timestamp >= cutoffDate {
-                snapshots.append(StoredTelemetrySample(id: .database(sqlite3_column_int64(statement, 31)), snapshot: snapshot))
+            if let sample = try sample(from: statement), sample.snapshot.timestamp >= cutoffDate {
+                samples.append(sample)
             }
             result = sqlite3_step(statement)
         }
@@ -127,10 +130,11 @@ actor HistoryStore: HistoryStoring {
         // The indexed timestamp is rounded to seconds; preserve precise order
         // within each second as well. Stable sorting retains sample_id order
         // for genuinely identical observation times.
-        return snapshots.sorted { $0.snapshot.timestamp < $1.snapshot.timestamp }
+        return samples.sorted { $0.snapshot.timestamp < $1.snapshot.timestamp }
     }
 
-    func append(_ snapshot: TelemetrySnapshot) async throws {
+    func append(record: StoredTelemetrySample) async throws {
+        let snapshot = record.snapshot
         let db = try openDatabase()
 
         defer {
@@ -151,7 +155,7 @@ actor HistoryStore: HistoryStoring {
             let appID = try upsertApp(snapshot: snapshot, timestamp: timestamp, using: db)
 
             try insertSample(
-                snapshot: snapshot,
+                record: record,
                 timestamp: timestamp,
                 batteryID: batteryID,
                 batteryStateID: batteryStateID,
@@ -454,6 +458,7 @@ actor HistoryStore: HistoryStoring {
         ORDER BY bucket_start ASC
         """
 
+        let powerSplits = try powerSplits(for: range, bucketSeconds: bucketSeconds, using: db)
         let statement = try SQLiteStatement.prepare(
             sql,
             using: db,
@@ -486,7 +491,9 @@ actor HistoryStore: HistoryStoring {
                     avgBatteryPowerW: SQLiteStatement.optionalDoubleValue(statement, index: 7).map { $0 / 1000 },
                     avgTemperatureC: SQLiteStatement.optionalDoubleValue(statement, index: 8).map { $0 / 100 },
                     maxTemperatureC: SQLiteStatement.optionalDoubleValue(statement, index: 9).map { $0 / 100 },
-                    sampleCount: Int(sqlite3_column_int64(statement, 10))
+                    sampleCount: Int(sqlite3_column_int64(statement, 10)),
+                    powerSplit: powerSplits[bucketStart]?.split,
+                    powerSplitTiming: powerSplits[bucketStart]?.timing
                 )
             )
             result = sqlite3_step(statement)
@@ -498,6 +505,60 @@ actor HistoryStore: HistoryStoring {
         )
 
         return points
+    }
+
+    /// System load and USB output in each bucket, over the samples that have
+    /// both. The covering index avoids parsing the payloads on each query.
+    static let powerSplitQuery = """
+        SELECT
+            (ts / ?1) * ?1 AS bucket_start,
+            SUM(system_load_mw),
+            SUM(\(HistorySchema.usbOutputW)),
+            COUNT(*),
+            MIN(ts),
+            MAX(ts)
+        FROM telemetry_samples
+        WHERE ts >= ?2 AND ts < ?3
+            AND \(HistorySchema.usbOutputW) IS NOT NULL
+        GROUP BY bucket_start
+        """
+
+    private typealias TimedSplit = (split: RecordedPowerSplit, timing: PowerSplitTiming)
+
+    private func powerSplits(
+        for range: DateInterval,
+        bucketSeconds: Int,
+        using db: OpaquePointer
+    ) throws -> [Date: TimedSplit] {
+        let operation = "load aggregated USB output"
+        let statement = try SQLiteStatement.prepare(Self.powerSplitQuery, using: db, operation: operation)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, sqlite3_int64(bucketSeconds))
+        sqlite3_bind_int64(statement, 2, Int64(range.start.timeIntervalSince1970.rounded()))
+        sqlite3_bind_int64(statement, 3, Int64(range.end.timeIntervalSince1970.rounded()))
+
+        var splits: [Date: TimedSplit] = [:]
+        var result = sqlite3_step(statement)
+        while result == SQLITE_ROW {
+            let count = Int(sqlite3_column_int64(statement, 3))
+            let samples = Double(count)
+            if let split = RecordedPowerSplit(
+                systemW: sqlite3_column_double(statement, 1) / 1000 / samples,
+                usbW: sqlite3_column_double(statement, 2) / samples,
+                sampleCount: count
+            ) {
+                let start = Date(timeIntervalSince1970: sqlite3_column_double(statement, 0))
+                let end = start.addingTimeInterval(TimeInterval(bucketSeconds))
+                let first = Date(timeIntervalSince1970: sqlite3_column_double(statement, 4))
+                let last = Date(timeIntervalSince1970: sqlite3_column_double(statement, 5))
+                let bucket = (start..<end).clamped(to: range.start..<range.end)
+                let timing = PowerSplitTiming(bucket: bucket, samples: first...last)
+                splits[start] = (split, timing)
+            }
+            result = sqlite3_step(statement)
+        }
+        try SQLiteStatement.requireDone(result, using: db, operation: operation)
+        return splits
     }
 
     func rollupSeries(
@@ -566,7 +627,8 @@ actor HistoryStore: HistoryStoring {
                     avgBatteryPowerW: SQLiteStatement.optionalDoubleValue(statement, index: 8).map { $0 / 1000 },
                     avgTemperatureC: SQLiteStatement.optionalDoubleValue(statement, index: 9).map { $0 / 100 },
                     maxTemperatureC: SQLiteStatement.optionalDoubleValue(statement, index: 10).map { $0 / 100 },
-                    sampleCount: Int(sqlite3_column_int64(statement, 1))
+                    sampleCount: Int(sqlite3_column_int64(statement, 1)),
+                    powerSplit: nil
                 )
             )
             result = sqlite3_step(statement)
@@ -951,7 +1013,15 @@ actor HistoryStore: HistoryStoring {
                 avgBatteryPowerW: first.avgBatteryPowerW,
                 avgTemperatureC: first.avgTemperatureC,
                 maxTemperatureC: first.maxTemperatureC,
-                sampleCount: first.sampleCount
+                sampleCount: first.sampleCount,
+                powerSplit: first.powerSplit,
+                powerSplitTiming: first.powerSplitTiming.map { timing in
+                    // A coarse bucket can contain a summary and a raw tail.
+                    // Never select the tail while pointing at the summary.
+                    guard !rollups.isEmpty else { return timing }
+                    return PowerSplitTiming(bucket: timing.bucket.clamped(to: timestamp..<interval.end),
+                                            samples: timing.samples)
+                }
             )
         }
 
@@ -1049,12 +1119,52 @@ actor HistoryStore: HistoryStoring {
                 try HistoryDatabaseBackup.preserveBeforeUpgrade(db, at: databaseURL, schemaVersion: schemaVersion)
                 try migrateSchema(using: db)
             }
+            do {
+                try ensureUSBOutputIndex(using: db)
+                loggedUSBIndexFailure = false
+            } catch {
+                // Each store operation opens the database. Retry on the next
+                // open, but log a persistent failure only once.
+                if !loggedUSBIndexFailure {
+                    Self.logger.warning("USB history index unavailable. Using the unindexed query. \(error.localizedDescription, privacy: .private)")
+                    loggedUSBIndexFailure = true
+                }
+            }
         } catch {
             sqlite3_close(db)
             throw error
         }
 
         return db
+    }
+
+    private func ensureUSBOutputIndex(using db: OpaquePointer) throws {
+        let matches = try SQLiteStatement.querySingleInt64(
+            """
+            SELECT sql = ?1 FROM sqlite_schema
+            WHERE type = 'index' AND tbl_name = 'telemetry_samples' AND name = ?2
+            """,
+            using: db, operation: "check USB output index"
+        ) { statement in
+            SQLiteStatement.bind(HistorySchema.usbOutputIndex, to: statement, index: 1)
+            SQLiteStatement.bind(HistorySchema.usbOutputIndexName, to: statement, index: 2)
+        }
+        guard matches != 1 else { return }
+
+        // Replace development builds' previous expression atomically. If a
+        // rebuild fails, leave the original index intact and the store usable.
+        try SQLiteStatement.execute("BEGIN IMMEDIATE;", using: db, operation: "begin USB index update")
+        do {
+            if matches == 0 {
+                try SQLiteStatement.execute("DROP INDEX \(HistorySchema.usbOutputIndexName)", using: db,
+                                            operation: "remove outdated USB output index")
+            }
+            try SQLiteStatement.execute(HistorySchema.usbOutputIndex, using: db, operation: "index USB output")
+            try SQLiteStatement.execute("COMMIT;", using: db, operation: "commit USB index update")
+        } catch {
+            try? SQLiteStatement.execute("ROLLBACK;", using: db)
+            throw error
+        }
     }
 
     private func schemaVersion(using db: OpaquePointer) throws -> Int {
@@ -1322,7 +1432,7 @@ actor HistoryStore: HistoryStoring {
     }
 
     private func insertSample(
-        snapshot: TelemetrySnapshot,
+        record: StoredTelemetrySample,
         timestamp: Int64,
         batteryID: Int64?,
         batteryStateID: Int64?,
@@ -1359,7 +1469,8 @@ actor HistoryStore: HistoryStoring {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
 
-        let payload = try HistoricalMeasurements(snapshot).encoded()
+        let snapshot = record.snapshot
+        let payload = try HistoricalMeasurements(record).encoded()
         try SQLiteStatement.executePrepared(sql, using: db) { statement in
             sqlite3_bind_int64(statement, 1, timestamp)
             SQLiteStatement.bind(batteryID, to: statement, index: 2)
@@ -1394,7 +1505,7 @@ actor HistoryStore: HistoryStoring {
         }
     }
 
-    private func snapshot(from statement: OpaquePointer?) throws -> TelemetrySnapshot? {
+    private func sample(from statement: OpaquePointer?) throws -> StoredTelemetrySample? {
         guard let statement,
               let powerSource = HistoryValueCoding.powerSourceKind(from: sqlite3_column_int(statement, 1))
         else {
@@ -1407,7 +1518,7 @@ actor HistoryStore: HistoryStoring {
             return legacy()
         }
 
-        return TelemetrySnapshot(
+        let snapshot = TelemetrySnapshot(
             timestamp: precise?.capturedAt ?? Date(timeIntervalSince1970: TimeInterval(sqlite3_column_int64(statement, 0))),
             batteryLevel: value(\.batteryLevel, legacy: HistoryValueCoding.percent(fromTenths: SQLiteStatement.optionalIntValue(statement, index: 7))),
             powerSource: powerSource,
@@ -1445,6 +1556,11 @@ actor HistoryStore: HistoryStoring {
             serialNumber: SQLiteStatement.textValue(statement, index: 18),
             frontmostAppBundleID: SQLiteStatement.textValue(statement, index: 28),
             frontmostAppName: SQLiteStatement.textValue(statement, index: 29)
+        )
+        return StoredTelemetrySample(
+            id: .database(sqlite3_column_int64(statement, 31)),
+            snapshot: snapshot,
+            usbOutputW: precise?.usbOutputW
         )
     }
 

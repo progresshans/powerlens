@@ -16,8 +16,13 @@ struct HistoricalMeasurements: Codable, Equatable, Sendable {
     let adapterCurrentA: Double?
     let systemLoadW: Double?
     let powerMeasurementSetSource: PowerMeasurementSetSource?
+    /// What the USB-C ports supplied in total, as read. Nil when unknown. An
+    /// optional addition to version 1: older builds ignore it, and a payload
+    /// without it decodes as nil.
+    let usbOutputW: Double?
 
-    init(_ snapshot: TelemetrySnapshot) {
+    init(_ sample: StoredTelemetrySample) {
+        let snapshot = sample.snapshot
         version = 1
         capturedAt = snapshot.timestamp
         batteryLevel = snapshot.batteryLevel
@@ -31,6 +36,7 @@ struct HistoricalMeasurements: Codable, Equatable, Sendable {
         adapterCurrentA = snapshot.adapterCurrentA
         systemLoadW = snapshot.systemLoadW
         powerMeasurementSetSource = snapshot.powerMeasurementSetSource
+        usbOutputW = sample.usbOutputW
     }
 
     func encoded() throws -> String {
@@ -54,4 +60,20 @@ struct StoredTelemetrySample: Sendable {
 
     let id: ID
     let snapshot: TelemetrySnapshot
+    /// Kept beside the snapshot, which drops its per-port readings.
+    let usbOutputW: Double?
+
+    var powerSplit: RecordedPowerSplit? {
+        RecordedPowerSplit(systemW: snapshot.systemLoadW, usbW: usbOutputW)
+    }
+
+    init(id: ID, snapshot: TelemetrySnapshot, usbOutputW: Double?) {
+        self.id = id
+        self.snapshot = snapshot.historySnapshot
+        self.usbOutputW = usbOutputW
+    }
+
+    init(capturing snapshot: TelemetrySnapshot) {
+        self.init(id: .snapshot(snapshot.id), snapshot: snapshot, usbOutputW: snapshot.recordedUSBOutputW)
+    }
 }

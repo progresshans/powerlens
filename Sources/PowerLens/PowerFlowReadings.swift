@@ -23,6 +23,30 @@ enum PowerFlowInputAdjustment: Equatable, Sendable {
 struct PowerFlowDeviceSplit: Equatable, Sendable {
     let mac: DisplayedPowerMeasurement
     let devices: DisplayedPowerMeasurement
+
+    var isPartial: Bool { devices.bound != nil }
+
+    /// Keep route weights and per-port measurements unchanged. Round the
+    /// minimum down and the remaining maximum up only for the live labels.
+    fileprivate func forDisplay(snapshot: TelemetrySnapshot, systemW: Double?) -> Self? {
+        guard snapshot.usbPowerCoverage == .partial else { return self }
+        guard let systemW, let knownMW = snapshot.knownUSBOutputMW, knownMW >= 100 else { return nil }
+        let remainingMW = systemW * 1_000 - Double(knownMW)
+        var mac = mac
+        var devices = devices
+        mac.bound = .atMost((remainingMW / 100).rounded(.up) / 10)
+        devices.bound = .atLeast(Double(knownMW / 100) / 10)
+        return Self(mac: mac, devices: devices)
+    }
+
+    func summary(charging: String? = nil, spoken: Bool = false) -> String {
+        let macValue = spoken ? mac.spoken : mac.formatted
+        let usbValue = spoken ? devices.spoken : devices.formatted
+        if let charging {
+            return L10n.tr("status.subtitle.chargingWithDevices", macValue, usbValue, charging)
+        }
+        return L10n.tr("flow.partialSplit", macValue, usbValue)
+    }
 }
 
 /// A balanced presentation anchored to the system sensor whenever available.
@@ -62,9 +86,25 @@ struct PowerFlowReadings: Equatable, Sendable {
     let systemPower: DisplayedPowerMeasurement?
     let systemPowerSource: PowerFlowSystemPowerSource
     let deviceSplit: PowerFlowDeviceSplit?
+    /// An attached device has no reading and nothing can be separated, so the
+    /// system total is only an upper limit for the Mac. While a new device is
+    /// still being measured, its own row says so instead.
+    private let includesUnmeasuredUSB: Bool
     /// A nonzero output that could not be reconciled with the system anchor.
     let rejectedDeviceTotalW: Double?
-    var macPower: DisplayedPowerMeasurement? { deviceSplit?.mac ?? systemPower }
+    var macPower: DisplayedPowerMeasurement? {
+        if let deviceSplit { return deviceSplit.mac }
+        guard includesUnmeasuredUSB, var total = systemPower else { return systemPower }
+        // Keep the displayed total, so it still matches the power coming in.
+        total.bound = .atMost(total.watts)
+        return total
+    }
+    /// The menu bar has no room for the sign. It repeats the Mac's number from
+    /// the diagram, so the two never disagree.
+    var menuBarPower: DisplayedPowerMeasurement? {
+        guard let macPower, case let .atMost(watts) = macPower.bound else { return macPower }
+        return DisplayedPowerMeasurement(watts: watts, isApproximate: macPower.isApproximate)
+    }
     var hasTwoSupplies: Bool {
         state == .underpowered && (inputPower?.watts ?? 0) > 0 && (batteryPower?.watts ?? 0) > 0
     }
@@ -248,11 +288,16 @@ struct PowerFlowReadings: Equatable, Sendable {
         inputPower = reason == nil ? input : nil
         batteryPower = reason == nil ? battery : nil
         inputAdjustment = reason == nil ? adjustment : nil
-        (deviceSplit, rejectedDeviceTotalW) = Self.splitDevices(
+        let unroundedSystemW = rawSystem == nil ? unroundedCandidate : snapshot.systemLoadW
+        let (balancedSplit, rejected) = Self.splitDevices(
             snapshot.portPowerOutputs,
             system: reason == nil ? selectedSystem : nil,
-            unroundedSystemW: rawSystem == nil ? unroundedCandidate : snapshot.systemLoadW
+            unroundedSystemW: unroundedSystemW
         )
+        rejectedDeviceTotalW = rejected
+        deviceSplit = balancedSplit?.forDisplay(snapshot: snapshot, systemW: unroundedSystemW)
+        includesUnmeasuredUSB = deviceSplit == nil && snapshot.usbPowerCoverage == .partial
+            && snapshot.pendingPortOutputs?.isEmpty != false
     }
 
     private static func splitDevices(

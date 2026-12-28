@@ -68,6 +68,13 @@ enum HistoryRange: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The cursor selects the whole bucket. Only actual paired observations
+/// determine whether a line can continue across the bucket boundary.
+struct PowerSplitTiming: Equatable, Sendable {
+    let bucket: Range<Date>
+    let samples: ClosedRange<Date>
+}
+
 /// A downsampled bucket of telemetry samples produced by the history store's
 /// aggregation query. All optional fields are `nil` when no sample in the
 /// bucket carried that value.
@@ -83,6 +90,9 @@ struct AggregatedTelemetryPoint: Identifiable, Equatable, Sendable {
     let avgTemperatureC: Double?
     let maxTemperatureC: Double?
     let sampleCount: Int
+    /// Nil without a saved USB total, which includes every long-term summary.
+    let powerSplit: RecordedPowerSplit?
+    var powerSplitTiming: PowerSplitTiming?
 
     var id: Date { bucketStart }
 }
