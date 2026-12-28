@@ -132,12 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
-        store.diagnosticUpdates
-            .receive(on: RunLoop.main)
-            .sink { [weak self] diagnostics in
-                self?.diagnosticsNotifier.process(diagnostics: diagnostics)
-            }
-            .store(in: &cancellables)
+        diagnosticsNotifier.observe(store).store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: RunLoop.main)

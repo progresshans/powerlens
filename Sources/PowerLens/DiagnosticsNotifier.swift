@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import UserNotifications
 
@@ -45,6 +46,21 @@ final class DiagnosticsNotifier {
     ) {
         self.center = center
         self.enabled = enabled
+    }
+
+    func observe(_ store: PowerLensStore) -> AnyCancellable {
+        // Both publishers run on the main actor. Preserve their ordering so a
+        // queued sample cannot restore a warning after the source changes.
+        let changes = store.powerSourceInvalidations.sink { [weak self] in
+            self?.pendingDiagnostics?.removeAll { $0.kind == .powerDeliveryShortfall }
+        }
+        let samples = store.diagnosticUpdates.sink { [weak self] diagnostics in
+            self?.process(diagnostics: diagnostics)
+        }
+        return AnyCancellable {
+            changes.cancel()
+            samples.cancel()
+        }
     }
 
     func process(diagnostics: [DiagnosticItem]) {

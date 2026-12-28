@@ -44,6 +44,46 @@ struct PowerLensStoreTests {
         withExtendedLifetime(subscription) {}
     }
 
+    @Test(arguments: [PowerSourceObservationReason.powerSourceChanged, .wake])
+    @MainActor
+    func sourceChangesCancelOnlyPendingPowerAlerts(reason: PowerSourceObservationReason) async throws {
+        let snapshot = makeTelemetrySnapshot(
+            batteryCurrentA: -0.6, batteryPowerW: 7.35, adapterInputPowerW: 19, systemLoadW: 26.35,
+            adapterMaxPowerW: 20, fullChargeCapacityMah: 4_000, batteryTemperatureC: 41
+        )
+        let store = PowerLensStore(
+            telemetryReader: SequenceTelemetryReader(snapshots: [snapshot]), historyStore: StubHistoryStore(),
+            energyModeReader: StubEnergyModeReader([.standard]), startsAutomatically: false,
+            powerStateConfiguration: .init(transientAssistGrace: 0, shortfallEvidenceConfirmation: 0)
+        )
+        let center = DiagnosticsNotifierTests.Center()
+        let notifier = DiagnosticsNotifier(center: center, enabled: { true })
+        let subscription = notifier.observe(store)
+        defer { subscription.cancel() }
+        await store.refreshOnce()
+        let original = store.diagnostics
+        let warning = try #require(original.first { $0.kind == .powerDeliveryShortfall })
+        let otherTitles = original.filter { $0.kind == .temperatureHigh || $0.kind == .batteryHealthWear }.map(\.title)
+        #expect(otherTitles.count == 2)
+        try #require(center.checks.count == 1)
+        store.receivePowerSourceObservation(.init(externalConnected: reason == .wake, observedAt: .now), reason: reason)
+        center.respond()
+        #expect(center.sent.map(\.content.title) == otherTitles)
+
+        // A cancelled submission cannot start the quiet period.
+        notifier.process(diagnostics: original)
+        center.respond()
+        #expect(center.sent.map(\.content.title) == otherTitles + [warning.title])
+
+        // A successful submission survives subsequent power changes.
+        notifier.process(diagnostics: original)
+        store.receivePowerSourceObservation(.init(externalConnected: true, observedAt: .now), reason: .wake)
+        center.respond()
+        notifier.process(diagnostics: original)
+        center.respond()
+        #expect(center.sent.map(\.content.title) == otherTitles + [warning.title])
+    }
+
     @Test
     @MainActor
     func repeatedMetadataEventsCoalesceAndCannotPublishAnOlderMode() async {

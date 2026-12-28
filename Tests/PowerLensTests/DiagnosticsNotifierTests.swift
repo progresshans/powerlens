@@ -4,7 +4,7 @@ import UserNotifications
 
 @MainActor
 struct DiagnosticsNotifierTests {
-    private final class Center: DiagnosticNotificationCenter {
+    final class Center: DiagnosticNotificationCenter {
         var enabled = true
         var checks: [@MainActor @Sendable (UNAuthorizationStatus) -> Void] = []
         var sent: [UNNotificationRequest] = []
