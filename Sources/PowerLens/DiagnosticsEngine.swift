@@ -16,16 +16,10 @@ extension TelemetrySnapshot {
         }
 
         if shouldShowPowerWarnings {
-            if let confirmedShortfall = resolvedState?.confirmedShortfall {
-                if let warning = powerDeliveryShortfallDiagnostic(
-                    for: confirmedShortfall
-                ) {
-                    results.append(warning)
-                }
-            } else {
-                if let warning = powerDeliveryShortfallDiagnostic {
-                    results.append(warning)
-                }
+            if let evidence = resolvedState?.confirmedShortfall {
+                results.append(powerDeliveryShortfallDiagnostic(for: evidence))
+            } else if hasMaterialBatteryAssist, let evidence = ConfirmedPowerDeliveryShortfall(snapshot: self) {
+                results.append(powerDeliveryShortfallDiagnostic(for: evidence))
             }
         }
 
@@ -134,38 +128,25 @@ extension TelemetrySnapshot {
         )
     }
 
-    private var powerDeliveryShortfallDiagnostic: DiagnosticItem? {
-        guard hasMaterialBatteryAssist,
-              hasCorroboratedPowerDeliveryShortfall,
-              let input = adapterInputPowerW,
-              let load = systemLoadW else {
-            return nil
-        }
-
-        return DiagnosticItem(
-            kind: .powerDeliveryShortfall,
-            severity: .warning,
-            title: L10n.text("diag.powerDeliveryShortfall.title"),
-            message: L10n.tr(
-                "diag.powerDeliveryShortfall.message",
-                Formatters.power(input),
-                Formatters.power(load)
-            )
-        )
-    }
-
     private func powerDeliveryShortfallDiagnostic(
         for evidence: ConfirmedPowerDeliveryShortfall
-    ) -> DiagnosticItem? {
+    ) -> DiagnosticItem {
+        let input = Formatters.power(evidence.adapterInputPowerW)
+        let total = Formatters.power(evidence.systemLoadW)
+        let message: String
+        if let output = evidence.usbOutput {
+            let usage = L10n.tr("diag.powerDeliveryShortfall.withUSB", input, total, Formatters.power(output.watts))
+            message = output.suggestsSeparatePower
+                ? "\(usage) \(L10n.text("diag.powerDeliveryShortfall.usbAdvice"))"
+                : usage
+        } else {
+            message = L10n.tr("diag.powerDeliveryShortfall.message", input, total)
+        }
         return DiagnosticItem(
             kind: .powerDeliveryShortfall,
             severity: .warning,
             title: L10n.text("diag.powerDeliveryShortfall.title"),
-            message: L10n.tr(
-                "diag.powerDeliveryShortfall.message",
-                Formatters.power(evidence.adapterInputPowerW),
-                Formatters.power(evidence.systemLoadW)
-            )
+            message: message
         )
     }
 
