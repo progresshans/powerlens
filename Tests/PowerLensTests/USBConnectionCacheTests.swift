@@ -38,6 +38,37 @@ struct USBConnectionCacheTests {
     }
 
     @Test
+    func repeatedLookupFailuresKeepTheLastMappingOnlyForTheSameAttachment() throws {
+        let clock = Clock()
+        let cache = USBConnectionCache(uptime: { clock.time })
+        var lookups = 0
+        func read(_ id: UInt64, _ device: USBConnectionCache.Device?) throws -> [Int: USBPortConnection] {
+            try #require(cache.read { visit in
+                visit(id) {
+                    lookups += 1
+                    return device
+                }
+                return true
+            })
+        }
+
+        #expect(try read(10, .direct(port: 2, name: "Phone"))[2]?.label == "Phone")
+        for time: TimeInterval in [60, 120, 600] {
+            clock.time = time
+            let ports = try read(10, nil)
+            #expect(ports.count == 1)
+            #expect(ports[2]?.devices == [10: "Phone"])
+        }
+        #expect(lookups == 4)
+        clock.time = 603
+        let updated = try read(10, .direct(port: 3, name: "Tablet"))
+        #expect(lookups == 5)
+        #expect(updated[2] == nil)
+        #expect(updated[3]?.devices == [10: "Tablet"])
+        #expect(try read(11, nil).isEmpty)
+    }
+
+    @Test
     func partialEnumerationCannotEvictOrPublishEntries() {
         let cache = USBConnectionCache(uptime: { 10 })
         let initial = cache.read { visit in

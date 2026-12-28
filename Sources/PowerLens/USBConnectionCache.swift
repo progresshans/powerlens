@@ -36,9 +36,10 @@ final class USBConnectionCache {
         var connections: [Int: USBPortConnection] = [:]
         let complete = enumerate { id, lookup in
             var entry = entries[id]
-            // Give slow-to-register names a chance to appear on the next
-            // refresh. Periodically recheck established entries in case their
-            // properties changed in place, retrying a failed lookup next time.
+            // After 60 seconds, recheck the metadata. While the same ID is
+            // present, keep its last known port and name through any number
+            // of failures. Leave checkedAt unchanged to retry on every scan.
+            // A new ID must resolve its own metadata.
             let fresh = entry.map { (0..<Self.recheckInterval).contains(now - $0.checkedAt) } ?? false
             if !fresh, let device = lookup() {
                 entry = Entry(device: device, checkedAt: now)
