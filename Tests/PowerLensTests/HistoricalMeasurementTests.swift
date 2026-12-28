@@ -136,6 +136,66 @@ struct HistoricalMeasurementTests {
         #expect(bucket.avgSystemLoadW == 21)
     }
 
+    @Test(arguments: [(HistoryRange.last24Hours, 540), (.all, 82_800)])
+    func adjacentBucketsBreakAcrossRealGaps(arguments: (HistoryRange, Int)) async throws {
+        let (range, gap) = arguments
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"))
+        let start = Date(timeIntervalSince1970: 1_728_000_000)
+        let width = Double(range.bucketSeconds)
+        // Unpaired rows must not bridge the gap between valid observations.
+        for (offset, ports) in [(0, [port(5)]), (range.bucketSeconds - 1, nil),
+                                (range.bucketSeconds, nil), (gap, [])] {
+            try await store.append(makeTelemetrySnapshot(
+                timestamp: start.addingTimeInterval(Double(offset)), systemLoadW: 20, portPowerOutputs: ports
+            ))
+        }
+        let data = try await store.loadInsights(for: range, now: start.addingTimeInterval(2 * width))
+        let series = PowerSplitSeries(buckets: data.series, bucketSeconds: range.bucketSeconds)
+        #expect(series.points.map(\.segment) == [1, 2])
+        #expect(series.points.map(\.isIsolated) == [true, true])
+        #expect(series.point(at: start.addingTimeInterval(width - 1))?.split.usbW == 5)
+        #expect(series.point(at: start.addingTimeInterval(width))?.split.usbW == 0)
+        #expect(series.point(at: start.addingTimeInterval(Double(gap)))?.split.usbW == 0)
+        #expect(series.point(at: start.addingTimeInterval(2 * width)) == nil)
+    }
+
+    @Test
+    func aSingleSplitBucketOwnsItsWholeIntervalEvenWhenTheFirstSampleWasLate() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"))
+        let start = Date(timeIntervalSince1970: 1_728_000_000)
+        try await store.append(makeTelemetrySnapshot(timestamp: start.addingTimeInterval(30),
+                                                     systemLoadW: 20, portPowerOutputs: [port(5)]))
+        let data = try await store.loadInsights(for: .last24Hours, now: start.addingTimeInterval(600))
+        let series = PowerSplitSeries(buckets: data.series, bucketSeconds: 300)
+        #expect(series.domain.contains(start.addingTimeInterval(240)))
+        #expect(series.point(at: start.addingTimeInterval(-1)) == nil)
+        #expect(series.point(at: start.addingTimeInterval(240))?.split.macW == 15)
+        #expect(series.point(at: start.addingTimeInterval(300)) == nil)
+    }
+
+    @Test
+    func cursorDoesNotCarryASplitBackIntoRetainedHourlySummaries() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"))
+        let start = Date(timeIntervalSince1970: 1_728_000_000)
+        for offset in [0.0, 4500.0] {
+            try await store.append(makeTelemetrySnapshot(timestamp: start.addingTimeInterval(offset),
+                                                         systemLoadW: 20, portPowerOutputs: [port(5)]))
+        }
+        try await store.purge(olderThan: start.addingTimeInterval(3600), rollupBucketSeconds: 3600)
+        let data = try await store.loadInsights(for: .all, now: start.addingTimeInterval(8000))
+        let series = PowerSplitSeries(buckets: data.series, bucketSeconds: data.range.bucketSeconds)
+        #expect(data.series.count == 2)
+        #expect(series.point(at: start.addingTimeInterval(300)) == nil)
+        #expect(series.point(at: start.addingTimeInterval(4600))?.split.usbW == 5)
+        #expect(series.point(at: start.addingTimeInterval(8000)) == nil)
+    }
+
     @Test
     func uninterruptedRecordingIsOneLineWhereverSamplesFallInABucket() async throws {
         let directory = try temporaryDirectory()

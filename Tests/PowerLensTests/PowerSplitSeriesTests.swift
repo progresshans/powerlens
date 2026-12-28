@@ -52,7 +52,10 @@ struct PowerSplitSeriesTests {
         #expect(series.points.map(\.segment) == [1, 1, 2])
         #expect(series.points.map(\.isIsolated) == [false, false, true])
         #expect(series.macAverageW == 10)
-        #expect(series.domain == start.addingTimeInterval(-86_400)...start.addingTimeInterval(900))
+        #expect(series.domain == start.addingTimeInterval(-86_400)...start.addingTimeInterval(1200))
+        #expect(series.point(at: start.addingTimeInterval(600)) == nil)
+        #expect(series.point(at: start.addingTimeInterval(1199))?.split.macW == 10)
+        #expect(series.point(at: start.addingTimeInterval(1200)) == nil)
     }
 
     @Test @MainActor

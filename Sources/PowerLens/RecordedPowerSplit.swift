@@ -53,7 +53,7 @@ struct PowerSplitSeries {
         let split: RecordedPowerSplit
         let segment: Int
         var isIsolated: Bool
-        var selectableDates: ClosedRange<Date>
+        var selectableDates: Range<Date>
     }
 
     let points: [Point]
@@ -65,32 +65,35 @@ struct PowerSplitSeries {
         points.first { $0.selectableDates.contains(date) }
     }
 
+    private struct Observation {
+        let id: Point.ID
+        let date: Date
+        let split: RecordedPowerSplit?
+        var timing: PowerSplitTiming?
+    }
+
     init(recent: [RecentPowerSample]) {
-        // Half of a one-minute sample on either side.
         self.init(
-            observations: recent.map { (.sample($0.id), $0.date, $0.powerSplit) },
-            longestStep: TimeInterval(HistoryStore.maximumAwakeGapSeconds), radius: 30, window: RecentPowerSample.window
+            observations: recent.map { Observation(id: .sample($0.id), date: $0.date, split: $0.powerSplit) },
+            longestStep: TimeInterval(HistoryStore.maximumAwakeGapSeconds), recent: true
         )
     }
 
     init(buckets: [AggregatedTelemetryPoint], bucketSeconds: Int) {
         let width = TimeInterval(bucketSeconds)
-        self.init(
-            observations: buckets.map { (.bucket($0.bucketStart), $0.bucketStart, $0.powerSplit) },
-            longestStep: width, radius: width / 2, window: nil
-        )
+        self.init(observations: buckets.map { point in
+            let date = point.bucketStart
+            let timing = point.powerSplitTiming ?? PowerSplitTiming(
+                bucket: date..<date.addingTimeInterval(width), samples: date...date
+            )
+            return Observation(id: .bucket(date), date: date, split: point.powerSplit, timing: timing)
+        }, longestStep: width, recent: false)
     }
 
-    /// Two neighbors at most `longestStep` apart share a line. `radius` is how
-    /// far from a point the cursor still selects it.
-    private init(
-        observations: [(Point.ID, Date, RecordedPowerSplit?)],
-        longestStep: TimeInterval,
-        radius: TimeInterval,
-        window: TimeInterval?
-    ) {
-        let end = observations.last?.1 ?? .distantPast
-        let start = window.map { end.addingTimeInterval(-$0) } ?? observations.first?.1 ?? end
+    private init(observations: [Observation], longestStep: TimeInterval, recent: Bool) {
+        let end = observations.last?.timing?.bucket.upperBound ?? observations.last?.date ?? .distantPast
+        let start = recent ? end.addingTimeInterval(-RecentPowerSample.window)
+            : observations.first?.timing?.bucket.lowerBound ?? observations.first?.date ?? end
         domain = start < end ? start...end : end.addingTimeInterval(-30)...end.addingTimeInterval(30)
 
         var points: [Point] = []
@@ -98,26 +101,33 @@ struct PowerSplitSeries {
         var segment = 0
         var macSum = 0.0
         var sampleCount = 0
-        for (id, date, split) in observations {
-            guard let split else {
+        for observation in observations {
+            guard let split = observation.split else {
                 latestConnected = nil
                 continue
             }
-            let connected = latestConnected.map { date <= $0 } ?? false
-            // Neighbors on one line share the midpoint.
-            var lower = date.addingTimeInterval(-radius)
+            let date = observation.date
+            let timing = observation.timing
+            let first = timing?.samples.lowerBound ?? date
+            let connected = latestConnected.map { first <= $0 } ?? false
+            var selection = timing?.bucket ?? date.addingTimeInterval(-30)..<date.addingTimeInterval(30)
             if connected, let previous = points.last {
-                lower = previous.date.addingTimeInterval(date.timeIntervalSince(previous.date) / 2)
                 points[points.count - 1].isIsolated = false
-                points[points.count - 1].selectableDates = previous.selectableDates.lowerBound...lower
+                // Only recent point samples share a midpoint. History buckets
+                // own their actual half-open SQL intervals.
+                if recent {
+                    let midpoint = previous.date.addingTimeInterval(date.timeIntervalSince(previous.date) / 2)
+                    points[points.count - 1].selectableDates = previous.selectableDates.lowerBound..<midpoint
+                    selection = midpoint..<selection.upperBound
+                }
             } else {
                 segment += 1
             }
             points.append(Point(
-                id: id, date: date, split: split, segment: segment, isIsolated: !connected,
-                selectableDates: lower...date.addingTimeInterval(radius)
+                id: observation.id, date: date, split: split, segment: segment,
+                isIsolated: !connected, selectableDates: selection
             ))
-            latestConnected = date.addingTimeInterval(longestStep)
+            latestConnected = (timing?.samples.upperBound ?? date).addingTimeInterval(longestStep)
             macSum += split.macW * Double(split.sampleCount)
             sampleCount += split.sampleCount
         }

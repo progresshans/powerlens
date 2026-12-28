@@ -492,7 +492,8 @@ actor HistoryStore: HistoryStoring {
                     avgTemperatureC: SQLiteStatement.optionalDoubleValue(statement, index: 8).map { $0 / 100 },
                     maxTemperatureC: SQLiteStatement.optionalDoubleValue(statement, index: 9).map { $0 / 100 },
                     sampleCount: Int(sqlite3_column_int64(statement, 10)),
-                    powerSplit: powerSplits[bucketStart]
+                    powerSplit: powerSplits[bucketStart]?.split,
+                    powerSplitTiming: powerSplits[bucketStart]?.timing
                 )
             )
             result = sqlite3_step(statement)
@@ -513,18 +514,22 @@ actor HistoryStore: HistoryStoring {
             (ts / ?1) * ?1 AS bucket_start,
             SUM(system_load_mw),
             SUM(\(HistorySchema.usbOutputW)),
-            COUNT(*)
+            COUNT(*),
+            MIN(ts),
+            MAX(ts)
         FROM telemetry_samples
         WHERE ts >= ?2 AND ts < ?3
             AND \(HistorySchema.usbOutputW) IS NOT NULL
         GROUP BY bucket_start
         """
 
+    private typealias TimedSplit = (split: RecordedPowerSplit, timing: PowerSplitTiming)
+
     private func powerSplits(
         for range: DateInterval,
         bucketSeconds: Int,
         using db: OpaquePointer
-    ) throws -> [Date: RecordedPowerSplit] {
+    ) throws -> [Date: TimedSplit] {
         let operation = "load aggregated USB output"
         let statement = try SQLiteStatement.prepare(Self.powerSplitQuery, using: db, operation: operation)
         defer { sqlite3_finalize(statement) }
@@ -532,16 +537,24 @@ actor HistoryStore: HistoryStoring {
         sqlite3_bind_int64(statement, 2, Int64(range.start.timeIntervalSince1970.rounded()))
         sqlite3_bind_int64(statement, 3, Int64(range.end.timeIntervalSince1970.rounded()))
 
-        var splits: [Date: RecordedPowerSplit] = [:]
+        var splits: [Date: TimedSplit] = [:]
         var result = sqlite3_step(statement)
         while result == SQLITE_ROW {
             let count = Int(sqlite3_column_int64(statement, 3))
             let samples = Double(count)
-            splits[Date(timeIntervalSince1970: TimeInterval(sqlite3_column_int64(statement, 0)))] = RecordedPowerSplit(
+            if let split = RecordedPowerSplit(
                 systemW: sqlite3_column_double(statement, 1) / 1000 / samples,
                 usbW: sqlite3_column_double(statement, 2) / samples,
                 sampleCount: count
-            )
+            ) {
+                let start = Date(timeIntervalSince1970: sqlite3_column_double(statement, 0))
+                let end = start.addingTimeInterval(TimeInterval(bucketSeconds))
+                let first = Date(timeIntervalSince1970: sqlite3_column_double(statement, 4))
+                let last = Date(timeIntervalSince1970: sqlite3_column_double(statement, 5))
+                let bucket = (start..<end).clamped(to: range.start..<range.end)
+                let timing = PowerSplitTiming(bucket: bucket, samples: first...last)
+                splits[start] = (split, timing)
+            }
             result = sqlite3_step(statement)
         }
         try SQLiteStatement.requireDone(result, using: db, operation: operation)
@@ -1001,7 +1014,14 @@ actor HistoryStore: HistoryStoring {
                 avgTemperatureC: first.avgTemperatureC,
                 maxTemperatureC: first.maxTemperatureC,
                 sampleCount: first.sampleCount,
-                powerSplit: first.powerSplit
+                powerSplit: first.powerSplit,
+                powerSplitTiming: first.powerSplitTiming.map { timing in
+                    // A coarse bucket can contain a summary and a raw tail.
+                    // Never select the tail while pointing at the summary.
+                    guard !rollups.isEmpty else { return timing }
+                    return PowerSplitTiming(bucket: timing.bucket.clamped(to: timestamp..<interval.end),
+                                            samples: timing.samples)
+                }
             )
         }
 
