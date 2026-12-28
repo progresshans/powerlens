@@ -1,3 +1,4 @@
+import re
 import unittest
 from pathlib import Path
 
@@ -21,6 +22,17 @@ def workflow_step(name):
 
 
 class CIWorkflowTests(unittest.TestCase):
+    def test_codeql_steps_share_a_patched_release_and_commit(self):
+        workflow = REPOSITORY_ROOT / ".github" / "workflows" / "codeql.yml"
+        pins = re.findall(
+            r"uses: github/codeql-action/(init|analyze)@([0-9a-f]{40})\s+# v(\d+\.\d+\.\d+)",
+            workflow.read_text(encoding="utf-8"),
+        )
+        self.assertCountEqual([name for name, _, _ in pins], ["init", "analyze"])
+        self.assertEqual(pins[0][1:], pins[1][1:])
+        # First v4 release containing the fix for GHSA-r4rr-x8p7-qv2x.
+        self.assertGreaterEqual(tuple(map(int, pins[0][2].split("."))), (4, 39, 7))
+
     def test_probe_report_upload_runs_after_verification_failure(self):
         upload_step = workflow_step("Upload system API probe report")
 
