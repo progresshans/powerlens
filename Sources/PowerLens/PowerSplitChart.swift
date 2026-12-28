@@ -12,7 +12,6 @@ struct PowerSplitPicker: View {
         .labelsHidden()
         .pickerStyle(.segmented)
         .fixedSize()
-        .accessibilityLabel(L10n.text("history.power.view"))
     }
 }
 
@@ -44,6 +43,14 @@ struct PowerSplitChart: View {
                 }
                 plot
                     .chartXSelection(value: $selection)
+                    // Charts groups marks into summaries that discard per-mark
+                    // units. Give each selectable pair one labelled value.
+                    .accessibilityChildren {
+                        ForEach(series.points) { point in
+                            Text(point.date, format: .dateTime.month().day().hour().minute())
+                                .accessibilityValue(Text(verbatim: point.accessiblePower))
+                        }
+                    }
                     .accessibilityLabel(L10n.text("history.power.split"))
             }
         }
@@ -83,5 +90,13 @@ struct PowerSplitChart: View {
         }
         .chartXScale(domain: series.domain)
         .chartLegend(.hidden)
+    }
+}
+
+extension PowerSplitSeries.Point {
+    var accessiblePower: String {
+        let mac = L10n.text("flow.node.mac")
+        let usb = L10n.text("flow.node.devices")
+        return "\(mac) \(Formatters.power(split.macW)), \(usb) \(Formatters.power(split.usbW))"
     }
 }

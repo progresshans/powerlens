@@ -82,6 +82,18 @@ struct PowerSplitSeriesTests {
     }
 
     @Test
+    func accessiblePowerNamesBothReadingsAndTheirUnits() throws {
+        let series = PowerSplitSeries(recent: [recent(0, 10), recent(60, nil), recent(120, 12), recent(180, 14)])
+        #expect(series.points.count == 3)
+        for point in series.points {
+            let mac = L10n.text("flow.node.mac") + " " + Formatters.power(point.split.macW)
+            let usb = L10n.text("flow.node.devices") + " " + Formatters.power(point.split.usbW)
+            #expect(point.accessiblePower == mac + ", " + usb)
+            #expect(point.accessiblePower.filter { $0 == "W" }.count == 2)
+        }
+    }
+
+    @Test
     func breakdownCopyIsPresentInBothLanguages() {
         for language in [AppLanguage.english, .korean] {
             for key in ["history.power.view", "history.power.overview", "history.power.split",
