@@ -406,6 +406,84 @@ struct HistoricalMeasurementTests {
         #expect(series.first?.powerSplit?.sampleCount == 1)
     }
 
+    @Test
+    func invalidUSBFieldsNeverContributeToEitherSumOrToThePairedCount() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.sqlite3")
+        let store = HistoryStore(databaseURL: url)
+        let start = Date(timeIntervalSince1970: 1_728_000_000)
+        let rows = [
+            #"{"version":1,"usbOutputW":5}"#, #"{"version":1,"usbOutputW":2.5}"#,
+            #"{"version":1,"usbOutputW":0}"#, #"{"version":1,"usbOutputW":"broken"}"#,
+            #"{"version":1,"usbOutputW":"7"}"#, #"{"version":1,"usbOutputW":true}"#,
+            #"{"version":1,"usbOutputW":false}"#, #"{"version":1,"usbOutputW":-1}"#,
+            #"{"version":1,"usbOutputW":25}"#, #"{"version":1,"usbOutputW":20}"#,
+            #"{"version":2,"usbOutputW":5}"#, #"{"version":true,"usbOutputW":5}"#,
+            #"{"version":1,"usbOutputW":{}}"#, #"{"version":1,"usbOutputW":null}"#,
+            #"{"version":1,"usbOutputW":1e999}"#, #"{"usbOutputW":1}"#, "broken",
+        ]
+        for (index, payload) in rows.enumerated() {
+            let watts = index < 3 ? 10.0 : 20.0
+            try await store.append(makeTelemetrySnapshot(
+                timestamp: start.addingTimeInterval(Double(index)), systemLoadW: watts
+            ))
+            try sql(url, "UPDATE telemetry_samples SET measurement_payload = '\(payload)' WHERE sample_id = \(index + 1);")
+        }
+        let range = DateInterval(start: start, duration: 300)
+        let series = try await store.aggregatedSeries(for: range, bucketSeconds: 300)
+        #expect(series.first?.sampleCount == rows.count)
+        #expect(series.first?.powerSplit == RecordedPowerSplit(systemW: 10, usbW: 2.5, sampleCount: 3))
+        await #expect(throws: (any Error).self) { _ = try await store.loadRecent(since: start) }
+    }
+
+    @Test
+    func staleUSBIndexIsReplacedOnceWithoutChangingTheHistoryVersion() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.sqlite3")
+        let store = HistoryStore(databaseURL: url)
+        let s = makeTelemetrySnapshot(systemLoadW: 20, portPowerOutputs: [port(5)])
+        try await store.append(s)
+        try sql(url, """
+            DROP INDEX telemetry_samples_usb_output_idx;
+            CREATE INDEX telemetry_samples_usb_output_idx ON telemetry_samples(ts, system_load_mw,
+                CASE WHEN json_valid(measurement_payload) THEN json_extract(measurement_payload, '$.usbOutputW') END)
+            WHERE CASE WHEN json_valid(measurement_payload) THEN json_extract(measurement_payload, '$.usbOutputW') END IS NOT NULL;
+            """)
+        let stale = try texts(url, "PRAGMA schema_version;")
+        _ = try await store.latestSampleTimestamp()
+        let rebuilt = try texts(url, "PRAGMA schema_version;")
+        #expect(rebuilt != stale)
+        let plan = try texts(url, "EXPLAIN QUERY PLAN \(HistoryStore.powerSplitQuery)", column: 3)
+        #expect(plan.contains { $0.contains("USING COVERING INDEX telemetry_samples_usb_output_idx") })
+        #expect(try await store.loadRecentRecords(since: s.timestamp).first?.usbOutputW == 5)
+        #expect(try texts(url, "PRAGMA schema_version;") == rebuilt)
+        #expect(try version(url) == 5)
+    }
+
+    @Test
+    func failedUSBIndexCreationStillAllowsReadingAndWriting() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.sqlite3")
+        let store = HistoryStore(databaseURL: url)
+        _ = try await store.latestSampleTimestamp()
+        try sql(url, """
+            DROP INDEX telemetry_samples_usb_output_idx;
+            CREATE TABLE telemetry_samples_usb_output_idx (placeholder INTEGER);
+            """)
+        let s = makeTelemetrySnapshot(systemLoadW: 20, portPowerOutputs: [port(5)])
+        try await store.append(s)
+        let range = DateInterval(start: s.timestamp, duration: 60)
+        let series = try await store.aggregatedSeries(for: range, bucketSeconds: 300)
+        #expect(series.first?.powerSplit == RecordedPowerSplit(systemW: 20, usbW: 5))
+        try sql(url, "DROP TABLE telemetry_samples_usb_output_idx;")
+        _ = try await store.latestSampleTimestamp()
+        let plan = try texts(url, "EXPLAIN QUERY PLAN \(HistoryStore.powerSplitQuery)", column: 3)
+        #expect(plan.contains { $0.contains("USING COVERING INDEX telemetry_samples_usb_output_idx") })
+    }
+
     /// Version 4 had no payload, so nothing could be indexed inside it.
     private let versionFourSQL = """
         DROP INDEX telemetry_samples_usb_output_idx;

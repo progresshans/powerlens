@@ -1,10 +1,13 @@
 import Foundation
+import OSLog
 import SQLite3
 
 actor HistoryStore: HistoryStoring {
     // Three nominal one-minute saves. Longer gaps give no evidence of awake time.
     static let maximumAwakeGapSeconds = 180
     private let databaseURL: URL
+    private static let logger = Logger(subsystem: "com.progresshans.powerlens", category: "History")
+    private var loggedUSBIndexFailure = false
 
     init(databaseURL: URL? = nil) {
         if let databaseURL {
@@ -504,7 +507,7 @@ actor HistoryStore: HistoryStoring {
     }
 
     /// System load and USB output in each bucket, over the samples that have
-    /// both. `usbOutputIndex` holds every term, so this never reads a payload.
+    /// both. The covering index avoids parsing the payloads on each query.
     static let powerSplitQuery = """
         SELECT
             (ts / ?1) * ?1 AS bucket_start,
@@ -513,7 +516,6 @@ actor HistoryStore: HistoryStoring {
             COUNT(*)
         FROM telemetry_samples
         WHERE ts >= ?2 AND ts < ?3
-            AND system_load_mw IS NOT NULL
             AND \(HistorySchema.usbOutputW) IS NOT NULL
         GROUP BY bucket_start
         """
@@ -1097,14 +1099,52 @@ actor HistoryStore: HistoryStoring {
                 try HistoryDatabaseBackup.preserveBeforeUpgrade(db, at: databaseURL, schemaVersion: schemaVersion)
                 try migrateSchema(using: db)
             }
-            // Only makes charts faster. Without it, history still saves and loads.
-            try? SQLiteStatement.execute(HistorySchema.usbOutputIndex, using: db, operation: "index USB output")
+            do {
+                try ensureUSBOutputIndex(using: db)
+                loggedUSBIndexFailure = false
+            } catch {
+                // Each store operation opens the database. Retry on the next
+                // open, but log a persistent failure only once.
+                if !loggedUSBIndexFailure {
+                    Self.logger.warning("USB history index unavailable. Using the unindexed query. \(error.localizedDescription, privacy: .private)")
+                    loggedUSBIndexFailure = true
+                }
+            }
         } catch {
             sqlite3_close(db)
             throw error
         }
 
         return db
+    }
+
+    private func ensureUSBOutputIndex(using db: OpaquePointer) throws {
+        let matches = try SQLiteStatement.querySingleInt64(
+            """
+            SELECT sql = ?1 FROM sqlite_schema
+            WHERE type = 'index' AND tbl_name = 'telemetry_samples' AND name = ?2
+            """,
+            using: db, operation: "check USB output index"
+        ) { statement in
+            SQLiteStatement.bind(HistorySchema.usbOutputIndex, to: statement, index: 1)
+            SQLiteStatement.bind(HistorySchema.usbOutputIndexName, to: statement, index: 2)
+        }
+        guard matches != 1 else { return }
+
+        // Replace development builds' previous expression atomically. If a
+        // rebuild fails, leave the original index intact and the store usable.
+        try SQLiteStatement.execute("BEGIN IMMEDIATE;", using: db, operation: "begin USB index update")
+        do {
+            if matches == 0 {
+                try SQLiteStatement.execute("DROP INDEX \(HistorySchema.usbOutputIndexName)", using: db,
+                                            operation: "remove outdated USB output index")
+            }
+            try SQLiteStatement.execute(HistorySchema.usbOutputIndex, using: db, operation: "index USB output")
+            try SQLiteStatement.execute("COMMIT;", using: db, operation: "commit USB index update")
+        } catch {
+            try? SQLiteStatement.execute("ROLLBACK;", using: db)
+            throw error
+        }
     }
 
     private func schemaVersion(using db: OpaquePointer) throws -> Int {
