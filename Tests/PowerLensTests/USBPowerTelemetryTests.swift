@@ -369,6 +369,179 @@ struct USBPowerTelemetryTests {
         #expect(try warning() == L10n.tr("diag.powerDeliveryShortfall.message", "19.0W", "24.3W"))
     }
 
+    @Test
+    func aPortSensorShowsANewDeviceBeforeMacOSReportsIt() throws {
+        let io = Platform()
+        let sensors = Sensors()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: sensors)
+        #expect(try reader.readSnapshot().recordedUSBOutputW == 0)
+
+        io.devices = [2: .init(devices: [1: "Phone"])]
+        sensors.set(2, 5.19, 1.5)
+        let s = try reader.readSnapshot()
+        #expect(s.pendingPortOutputs == [])
+        #expect(s.portPowerOutputs == [.init(
+            portIndex: 2, watts: 7.785, voltageV: 5.19, currentA: 1.5,
+            allocatedW: nil, deviceName: "Phone", isLive: true
+        )])
+        #expect(s.recordedUSBOutputW == 7.785)
+        #expect(!PowerFlowTooltip.text(snapshot: s).contains(L10n.text("ui.flow.tooltip.portTiming")))
+    }
+
+    @Test
+    func aPortSensorReplacesMacOSsOlderReadingInsteadOfAddingToIt() throws {
+        let io = Platform()
+        let sensors = Sensors()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: sensors)
+        io.devices = [2: .init(devices: [1: "Phone"])]
+        io.records = [["PortIndex": 2, "Watts": 11_728]]
+        sensors.set(2, 5.19, 1.5)
+        #expect(try reader.readSnapshot().portPowerOutputs?.map(\.watts) == [7.785])
+
+        // A port this Mac has no sensor for still uses macOS's report.
+        sensors.ports[1] = nil
+        io.records = [["PortIndex": 2, "Watts": 11_728], ["PortIndex": 1, "Watts": 1200]]
+        let mixed = try reader.readSnapshot()
+        #expect(mixed.portPowerOutputs?.map(\.isLive) == [false, true])
+        #expect(mixed.recordedUSBOutputW == 8.985)
+        #expect(PowerFlowTooltip.text(snapshot: mixed).contains(L10n.text("ui.flow.tooltip.portTiming")))
+
+        // So does every port when the sensors cannot be read.
+        sensors.ports = [:]
+        #expect(try reader.readSnapshot().portPowerOutputs?.map(\.watts) == [11.728, 1.2])
+    }
+
+    @Test
+    func anUnpluggedDeviceDisappearsWhileMacOSStillListsIt() throws {
+        let io = Platform()
+        let sensors = Sensors()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: sensors)
+        // A device that only draws power has no USB entry to disappear.
+        io.records = [["PortIndex": 1, "Watts": 2600]]
+        sensors.set(1, 5.2, 0.5)
+        #expect(try reader.readSnapshot().recordedUSBOutputW == 2.6)
+        sensors.set(1, 0, 0)
+        let unplugged = try reader.readSnapshot()
+        #expect(unplugged.portPowerOutputs == [])
+        #expect(unplugged.recordedUSBOutputW == 0)
+    }
+
+    @Test
+    func zeroVoltsForAnAttachedDeviceIsUnknownInsteadOfZeroWatts() throws {
+        let io = Platform()
+        let sensors = Sensors()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: sensors)
+        _ = try reader.readSnapshot()
+        io.devices = [2: .init(devices: [1: "Hub"])]
+        let waiting = try reader.readSnapshot()
+        #expect(waiting.pendingPortOutputs == [.init(portIndex: 2, deviceName: "Hub")])
+        #expect(waiting.recordedUSBOutputW == nil)
+
+        // No sensor has worked yet, so macOS's report is the better evidence.
+        io.records = [["PortIndex": 2, "Watts": 1200]]
+        #expect(try reader.readSnapshot().recordedUSBOutputW == 1.2)
+
+        // Once one has, a record for a port that reads 0 V is out of date.
+        sensors.set(1, 5.2, 0.5)
+        let proven = try reader.readSnapshot()
+        #expect(proven.portPowerOutputs?.map(\.portIndex) == [1])
+        #expect(proven.usbPowerCoverage == .partial)
+        #expect(proven.recordedUSBOutputW == nil)
+    }
+
+    @Test
+    func aPoweredPortWithoutAnyCurrentIsAnExplicitZero() throws {
+        let io = Platform()
+        let sensors = Sensors()
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: sensors)
+        _ = try reader.readSnapshot()
+        io.devices = [1: .init(devices: [1: "Dock"])]
+        sensors.set(1, 5.2, 0)
+        let s = try reader.readSnapshot()
+        #expect(s.recordedUSBOutputW == 0)
+        #expect(s.portPowerOutputs == [])
+        #expect(s.pendingPortOutputs == [])
+    }
+
+    @Test
+    func aPortReadingMustBeOneThatAMacCanSupply() {
+        // A charger feeding the Mac, a negative flow, and unusable numbers.
+        for (volts, amps) in [(20, 3), (5.2, -0.1), (-5, 1), (5.2, 9), (.nan, 1), (5.2, .infinity)] {
+            #expect(LivePortReading(voltageV: volts, currentA: amps) == nil)
+        }
+        #expect(LivePortReading(voltageV: 0.8, currentA: 0)?.isSupplying == false)
+        let phone = LivePortReading(voltageV: 5.1868, currentA: 2.3168)
+        #expect(phone?.isSupplying == true)
+        #expect(phone?.output(port: 1, named: nil).watts == 12.017)
+    }
+
+    @Test
+    func aDockThatChargesTheMacTakesNothingFromIt() throws {
+        let io = Platform()
+        io.powered = true
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: Sensors())
+        _ = try reader.readSnapshot()
+        io.devices = [1: .init(devices: [1: "Dock"])]
+        io.controllers = Platform.chargers(65_000, 0, 0, 0)
+        let dock = try reader.readSnapshot()
+        #expect(dock.pendingPortOutputs == [])
+        #expect(dock.portPowerOutputs == [])
+        #expect(dock.recordedUSBOutputW == 0)
+        let graph = PowerFlowGraph(model: .init(snapshot: dock))
+        #expect(graph.destinations.map(\.value) == ["24.3W"] && !graph.hasPartialUSB)
+
+        // The dock says nothing about a device on another port.
+        io.devices?[2] = .init(devices: [2: "Hub"])
+        #expect(try reader.readSnapshot().usbPowerCoverage == .partial)
+        // Nor about the next device on its own port.
+        io.devices = [1: .init(devices: [3: "Hub"])]
+        io.controllers = Platform.chargers(0, 0, 0, 0)
+        #expect(try reader.readSnapshot().usbPowerCoverage == .partial)
+    }
+
+    @Test
+    func aDockThatChargesTheMacNeedsNoPortSensor() throws {
+        let io = Platform()
+        io.powered = true
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: NoSMC())
+        io.devices = [1: .init(devices: [1: "Phone"])]
+        io.records = [["PortIndex": 1, "Watts": 7800, "AccumulatorCount": 119]]
+        #expect(try reader.readSnapshot().recordedUSBOutputW == 7.8)
+        // macOS still lists the phone that the dock replaced.
+        io.devices = [1: .init(devices: [2: "Dock"])]
+        io.controllers = Platform.chargers(65_000, 0, 0, 0)
+        #expect(try reader.readSnapshot().recordedUSBOutputW == 0)
+        // A phone on another port still counts.
+        io.devices?[2] = .init(devices: [3: "Phone"])
+        io.records = [["PortIndex": 2, "Watts": 4200]]
+        #expect(try reader.readSnapshot().recordedUSBOutputW == 4.2)
+    }
+
+    @Test
+    func aMeasuredOutputOutweighsAPortListedAsTakingPowerIn() throws {
+        let io = Platform()
+        io.devices = [1: .init(devices: [1: "Phone"]), 2: .init(devices: [2: "Watch"])]
+        io.controllers = Platform.chargers(4500, 4500, 0, 0)
+        io.records = [["PortIndex": 1, "Watts": 4200]]
+        let sensors = Sensors()
+        sensors.ports[1] = nil
+        sensors.set(2, 5, 1)
+        let s = try LivePrecisionTelemetryReader(platform: io, smcPowerReader: sensors).readSnapshot()
+        #expect(s.recordedUSBOutputW == 9.2)
+    }
+
+    @Test
+    func onlyAnExpectedListOfPortsSaysWhichOnesTakePowerIn() {
+        #expect(PortPowerReport.portsTakingPowerIn(Platform.chargers(0, 100_000, 0, 4500)) == [2, 4])
+        // The position is the port number, so one bad entry spoils the list.
+        let key = "PortControllerMaxPower"
+        let unusable: [Any?] = [
+            nil, "text", [], [[key: 65_000], 42],
+            [[key: true], [key: -5], [key: Double.nan], [key: "65000"], [:]] as [[String: Any]],
+        ]
+        for value in unusable { #expect(PortPowerReport.portsTakingPowerIn(value).isEmpty) }
+    }
+
     private final class Clock: @unchecked Sendable {
         var now: TimeInterval = 0
     }
@@ -377,10 +550,26 @@ struct USBPowerTelemetryTests {
         func readSnapshot() throws -> SMCPowerSnapshot { throw TelemetryReadError.unavailable }
     }
 
+    /// Four idle ports. System power still comes from the platform.
+    private final class Sensors: SMCPowerSnapshotReading {
+        var ports: [Int: LivePortReading] = [:]
+
+        init() { for port in 1...4 { set(port, 0, 0) } }
+
+        func set(_ port: Int, _ voltageV: Double, _ currentA: Double) {
+            ports[port] = LivePortReading(voltageV: voltageV, currentA: currentA)
+        }
+
+        func readSnapshot() throws -> SMCPowerSnapshot {
+            SMCPowerSnapshot(batteryPowerW: nil, externalPowerW: nil, systemPowerW: nil, portReadings: ports)
+        }
+    }
+
     private final class Platform: TelemetryPlatformAccessing {
         var devices: [Int: USBPortConnection]? = [:]
         var scan: USBConnectionScan?
         var records: Any?
+        var controllers: Any?
         var registryAvailable = true
         var powered = false
         var scans = 0
@@ -401,7 +590,13 @@ struct USBPowerTelemetryTests {
                 registry["PowerTelemetryData"] = ["BatteryPower": -5300, "SystemLoad": 24_300, "SystemPowerIn": 19_000]
             }
             registry["PowerOutDetails"] = records
+            registry["PortControllerInfo"] = controllers
             return registry
+        }
+
+        /// The most that a source on each port offers, in mW.
+        static func chargers(_ maxPowerMW: Int...) -> [[String: Any]] {
+            maxPowerMW.map { ["PortControllerMaxPower": $0, "PortControllerNPDOs": 5] }
         }
 
         func readUSBConnectionsByPort() -> USBConnectionScan? {

@@ -30,8 +30,9 @@ struct ConfirmedPowerDeliveryShortfall: Equatable, Sendable {
         usbOutput = USBOutput(snapshot: snapshot, deficitW: deficitW)
     }
 
-    /// Minute-averaged USB output can inform advice, never establish a cause
-    /// or change the shortfall threshold, confirmation or recovery timing.
+    /// USB output can be up to a minute old. It can inform advice, never
+    /// establish a cause or change the shortfall threshold, confirmation or
+    /// recovery timing.
     struct USBOutput: Equatable, Sendable {
         let watts: Double
         let isLowerBound: Bool

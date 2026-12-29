@@ -302,8 +302,10 @@ struct PowerFlowDeviceOutputTests {
 
     @Test
     func deviceTreeValuesTieAUSBControllerToItsPort() {
-        #expect(USBPortDeviceNames.isUSBDRD(Data("usb-drd\0".utf8)))
-        #expect(!USBPortDeviceNames.isUSBDRD(Data("usb-drd-port-hs\0".utf8)))
+        #expect(USBPortDeviceNames.isPortController(Data("usb-drd\0".utf8)))
+        #expect(USBPortDeviceNames.isPortController(Data("pci-c\0".utf8)))
+        #expect(!USBPortDeviceNames.isPortController(Data("usb-drd-port-hs\0".utf8)))
+        #expect(!USBPortDeviceNames.isPortController(Data("pci-bridge\0".utf8)))
         #expect(USBPortDeviceNames.portNumber(Data([0x02, 0, 0, 0])) == 2)
         #expect(USBPortDeviceNames.portNumber(Data([0x02])) == nil)
         #expect(USBPortDeviceNames.portNumber(Data([0, 0, 0, 0])) == nil)

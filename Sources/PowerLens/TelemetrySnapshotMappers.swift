@@ -116,7 +116,10 @@ struct LivePrecisionTelemetrySnapshotMapper {
             currentA: batteryCurrentA
         )
         let report = PortPowerReport(batteryRegistry[batteryKey(.powerOutDetails)])
-        let ports = portArrivals.resolve(connections: usbConnections?.ports, report: report)
+        let ports = portArrivals.resolve(
+            connections: usbConnections?.ports, report: report, live: smcPower?.portReadings ?? [:],
+            portsTakingPowerIn: PortPowerReport.portsTakingPowerIn(batteryRegistry[batteryKey(.portControllerInfo)])
+        )
         let coverage = USBPowerCoverage(scan: usbConnections, report: report, reportedPorts: ports.reportedPorts)
         let hasObservation = coverage == .complete || !ports.outputs.isEmpty || !ports.pending.isEmpty
         let frontmostApp = environment.frontmostApplication

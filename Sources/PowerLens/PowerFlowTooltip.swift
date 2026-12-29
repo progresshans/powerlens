@@ -114,7 +114,7 @@ enum PowerFlowTooltip {
             ))
         }
         lines += measuring
-        lines.append(L10n.text("ui.flow.tooltip.portTiming"))
+        if outputs.contains(where: { !$0.isLive }) { lines.append(L10n.text("ui.flow.tooltip.portTiming")) }
         return lines
     }
 

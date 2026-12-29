@@ -99,8 +99,8 @@ struct DiagnosticItem: Identifiable, Equatable, Sendable {
 
 /// Power a USB-C port supplies to a connected device, such as a phone.
 ///
-/// macOS averages it over about a minute and may report a port for up to a
-/// minute after its device is unplugged.
+/// macOS reports one reading a minute and may keep a port's last one for up to
+/// a minute after its device is unplugged.
 struct PortPowerOutput: Codable, Equatable, Sendable {
     let portIndex: Int?
     let watts: Double
@@ -111,6 +111,8 @@ struct PortPowerOutput: Codable, Equatable, Sendable {
     /// The USB device on this port, such as "iPhone". Nil for a device that
     /// only draws power.
     let deviceName: String?
+    /// Read from the port's own sensor with this snapshot, not macOS's report.
+    let isLive: Bool
 
     init(
         portIndex: Int?,
@@ -118,7 +120,8 @@ struct PortPowerOutput: Codable, Equatable, Sendable {
         voltageV: Double?,
         currentA: Double?,
         allocatedW: Double?,
-        deviceName: String? = nil
+        deviceName: String? = nil,
+        isLive: Bool = false
     ) {
         self.portIndex = portIndex
         self.watts = watts
@@ -126,6 +129,7 @@ struct PortPowerOutput: Codable, Equatable, Sendable {
         self.currentA = currentA
         self.allocatedW = allocatedW
         self.deviceName = deviceName
+        self.isLive = isLive
     }
 }
 

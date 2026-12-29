@@ -87,11 +87,11 @@ every part of the interface has something to display.</sub>
 
 Power sensors on a Mac update at slightly different moments, so raw readings rarely add up. PowerLens uses the system power reading to balance the displayed flow and keeps the displayed charger input within its rating. Hover over a value to see the original sensor readings and how it was calculated.
 
-With **More Precise** active, the live flow separates power supplied to USB-C devices from the Mac's own use when the readings allow it. **USB Ports** combines the outputs into one strand. **Show Details** lists individual ports and available device names. A newly connected device can show **Measuring** for up to 90 seconds while macOS averages its first reading. A port without a USB data connection can still report power.
+With **More Precise** active, the live flow separates power supplied to USB-C devices from the Mac's own use when the readings allow it. **USB Ports** combines the outputs into one strand. **Show Details** lists individual ports and available device names. A newly connected device usually shows its power within a few seconds. If your Mac has no live reading for a port, the device can show **Measuring** for up to 90 seconds until macOS reports one. A port without a USB data connection can still report power.
 
 The Dashboard and History charts open in **Overview**, which shows total system load including USB output. Choose **Mac · USB** to see the two separately. A sustained power warning also shows how much goes to USB devices. If that is more than the shortfall, PowerLens suggests powering them separately.
 
-macOS does not report how much power some hubs and other devices draw. PowerLens then shows limits instead of exact values. If the total is 24.3W and only one port reports 7.8W, you see **Mac ≤ 16.5W** and **USB Ports ≥ 7.8W**. The separate charts stay blank while such a device is connected. The Mac card shows how many readings its hourly average used. Older and summarized history shows only the total.
+macOS does not report how much power some hubs and other devices draw. PowerLens then shows limits instead of exact values. If the total is 24.3W and only one port reports 7.8W, you see **Mac ≤ 16.5W** and **USB Ports ≥ 7.8W**. A monitor, dock or hub that charges your Mac takes no power from it, so it does not cause these limits. The separate charts stay blank while such a device is connected. The Mac card shows how many readings its hourly average used. Older and summarized history shows only the total.
 
 A reading PowerLens cannot get is shown as unknown, never as a healthy default. Battery power calculated from current and voltage is marked with `≈`.
 

@@ -116,14 +116,15 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
         return nil
     }
 
-    /// The usb-drd controller's port-number matches PowerOutDetails.PortIndex.
-    /// Only the hub names a port. A power-only or tunneled connection may
-    /// have no matching controller, so leave its output unnamed.
+    /// The controller's port-number matches PowerOutDetails.PortIndex. Only
+    /// the hub names a port. A power-only connection may have no matching
+    /// controller, so leave its output unnamed.
     private static func usbDevice(_ device: io_registry_entry_t) -> USBConnectionCache.Device? {
         var entry = device
         IOObjectRetain(entry)
         defer { IOObjectRelease(entry) }
-        for _ in 0..<8 {
+        // A Thunderbolt dock puts several PCI bridges between the two.
+        for _ in 0..<32 {
             var parent: io_registry_entry_t = 0
             guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS else {
                 return nil
@@ -135,7 +136,7 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
             }
             let type = IORegistryEntryCreateCFProperty(entry, "device_type" as CFString, kCFAllocatorDefault, 0)?
                 .takeRetainedValue() as? Data
-            if type.map(USBPortDeviceNames.isUSBDRD) == true {
+            if type.map(USBPortDeviceNames.isPortController) == true {
                 let number = IORegistryEntryCreateCFProperty(entry, "port-number" as CFString, kCFAllocatorDefault, 0)?
                     .takeRetainedValue() as? Data
                 guard let port = number.flatMap(USBPortDeviceNames.portNumber) else { return nil }
@@ -177,9 +178,10 @@ struct USBPortConnection: Sendable {
 
 /// Decodes the device-tree values that tie a USB device to its port.
 enum USBPortDeviceNames {
+    /// A port's own USB controller, or its PCI link to a Thunderbolt dock.
     /// `device_type` is a NUL-terminated C string.
-    static func isUSBDRD(_ data: Data) -> Bool {
-        String(decoding: data.prefix { $0 != 0 }, as: UTF8.self) == "usb-drd"
+    static func isPortController(_ data: Data) -> Bool {
+        ["usb-drd", "pci-c"].contains(String(decoding: data.prefix { $0 != 0 }, as: UTF8.self))
     }
 
     /// `port-number` is a little-endian 32-bit integer.

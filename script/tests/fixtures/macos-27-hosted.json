@@ -30,6 +30,38 @@
       {
         "key": "TB2T",
         "state": "notAttempted"
+      },
+      {
+        "key": "D1JV",
+        "state": "notAttempted"
+      },
+      {
+        "key": "D1JI",
+        "state": "notAttempted"
+      },
+      {
+        "key": "D2JV",
+        "state": "notAttempted"
+      },
+      {
+        "key": "D2JI",
+        "state": "notAttempted"
+      },
+      {
+        "key": "D3JV",
+        "state": "notAttempted"
+      },
+      {
+        "key": "D3JI",
+        "state": "notAttempted"
+      },
+      {
+        "key": "D4JV",
+        "state": "notAttempted"
+      },
+      {
+        "key": "D4JI",
+        "state": "notAttempted"
       }
     ],
     "serviceAvailable": false
@@ -102,6 +134,10 @@
       },
       {
         "path": "PowerOutDetails",
+        "state": "notAttempted"
+      },
+      {
+        "path": "PortControllerInfo",
         "state": "notAttempted"
       },
       {

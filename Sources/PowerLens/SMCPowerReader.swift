@@ -6,6 +6,8 @@ struct SMCPowerSnapshot {
     let externalPowerW: Double?
     let systemPowerW: Double?
     var batteryTemperatureC: Double? = nil
+    /// Ports whose sensor this Mac has and could read, by port number.
+    var portReadings: [Int: LivePortReading] = [:]
 }
 
 protocol SMCPowerSnapshotReading {
@@ -17,8 +19,9 @@ struct SMCPowerReader: SMCPowerSnapshotReading {
         let connection = try SMCKit.openConnection()
         defer { _ = SMCKit.close(connection) }
 
-        // Temperature is read apart from the power set, so a missing sensor
-        // on either side never discards the other.
+        // Temperature and USB-C ports are read apart from the power set, so a
+        // missing sensor never discards the others.
+        let portReadings = readPorts(connection: connection)
         let temperature = Self.batteryTemperature(
             from: TelemetrySystemContract.AppleSMCKey.batteryTemperatures.compactMap {
                 try? readFloat(connection: connection, key: SMCKey($0))
@@ -33,18 +36,30 @@ struct SMCPowerReader: SMCPowerSnapshotReading {
                 batteryPowerW: sanitize(power: batteryPower),
                 externalPowerW: sanitize(power: externalPower),
                 systemPowerW: sanitize(power: systemPower),
-                batteryTemperatureC: temperature
+                batteryTemperatureC: temperature,
+                portReadings: portReadings
             )
         } catch {
-            guard let temperature else {
+            guard temperature != nil || !portReadings.isEmpty else {
                 throw error
             }
             return SMCPowerSnapshot(
                 batteryPowerW: nil,
                 externalPowerW: nil,
                 systemPowerW: nil,
-                batteryTemperatureC: temperature
+                batteryTemperatureC: temperature,
+                portReadings: portReadings
             )
+        }
+    }
+
+    private func readPorts(connection: io_connect_t) -> [Int: LivePortReading] {
+        TelemetrySystemContract.AppleSMCKey.portOutputs.compactMapValues { keys in
+            guard let voltage = try? readFloat(connection: connection, key: SMCKey(keys.voltage)),
+                  let current = try? readFloat(connection: connection, key: SMCKey(keys.current)) else {
+                return nil
+            }
+            return LivePortReading(voltageV: voltage, currentA: current)
         }
     }
 
