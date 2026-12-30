@@ -61,6 +61,8 @@ enum TelemetrySystemContract {
         /// One dictionary per USB-C port that powers a connected device.
         /// The key is absent while no port supplies power.
         case powerOutDetails = "PowerOutDetails"
+        /// One dictionary per port in port order, USB-C ports first.
+        case portControllerInfo = "PortControllerInfo"
     }
 
     /// Keys inside each `PowerOutDetails` entry, in mW, mV, and mA. macOS
@@ -73,6 +75,12 @@ enum TelemetrySystemContract {
         case voltage = "AdapterVoltage"
         case current = "Current"
         case allocatedPower = "USBWakePoolPowermW"
+    }
+
+    /// Keys inside each `PortControllerInfo` entry, in mW.
+    enum PortControllerInfoKey: String, CaseIterable, Sendable {
+        /// The most an attached power source offers. 0 without one.
+        case maxPower = "PortControllerMaxPower"
     }
 
     /// macOS 27.2 publishes capacities only inside `BatteryData`; earlier
@@ -100,9 +108,28 @@ enum TelemetrySystemContract {
         case batteryTemperature0 = "TB0T"
         case batteryTemperature1 = "TB1T"
         case batteryTemperature2 = "TB2T"
+        /// Voltage and current each USB-C port supplies. The keys are not
+        /// documented. macOS copies the same reading into `PowerOutDetails`
+        /// once a minute.
+        case port1Voltage = "D1JV"
+        case port1Current = "D1JI"
+        case port2Voltage = "D2JV"
+        case port2Current = "D2JI"
+        case port3Voltage = "D3JV"
+        case port3Current = "D3JI"
+        case port4Voltage = "D4JV"
+        case port4Current = "D4JI"
 
         static let batteryTemperatures: [Self] = [
             .batteryTemperature0, .batteryTemperature1, .batteryTemperature2,
+        ]
+
+        /// Numbered like `PortIndex` in `PowerOutDetails`.
+        static let portOutputs: [Int: (voltage: Self, current: Self)] = [
+            1: (.port1Voltage, .port1Current),
+            2: (.port2Voltage, .port2Current),
+            3: (.port3Voltage, .port3Current),
+            4: (.port4Voltage, .port4Current),
         ]
     }
 

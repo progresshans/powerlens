@@ -271,7 +271,7 @@
 "ui.flow.tooltip.port" = "USB-C 포트 %1$@: %2$@ (%3$@ × %4$@)";
 "ui.flow.tooltip.portNamed" = "%1$@ (%2$@)";
 "ui.flow.tooltip.portMeasuring" = "USB-C 포트 %@: 측정 중. macOS는 기기를 꽂고 약 1분 뒤에 포트 전력을 알려 줍니다.";
-"ui.flow.tooltip.portTiming" = "포트 값은 약 1분 평균이며, 기기를 뽑은 뒤에도 최대 1분 동안 남을 수 있습니다.";
+"ui.flow.tooltip.portTiming" = "포트 값은 약 1분마다 갱신되며, 기기를 뽑은 뒤에도 최대 1분 동안 남을 수 있습니다.";
 "ui.flow.tooltip.adjust.inputFloor" = "계산된 유입이 0W보다 작아 0W로 맞추고, 배터리 값을 시스템 부하에 맞췄습니다.";
 "ui.flow.tooltip.adjust.inputRating" = "계산된 유입이 어댑터 정격(%@)보다 커서 정격으로 맞추고, 배터리 값을 조정했습니다.";
 "ui.flow.tooltip.adjustedBatteryCharge" = "표시용 배터리 충전: %@ (계산값)";

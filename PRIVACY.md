@@ -20,7 +20,7 @@ PowerLens may read the following local information, depending on what macOS and 
 - battery serial number or hardware battery identifier
 - adapter description, negotiated input power, voltage, current, and rated power
 - estimated system load and low power mode state
-- USB product names, port numbers, and per-port power, voltage, current, and allocated power when More Precise is active, including when selected by Automatic
+- USB product names, port numbers, per-port power, voltage, current, and allocated power, and which ports a charger or another power source is connected to when More Precise is active, including when selected by Automatic
 - the current energy mode (Automatic, Low Power, or High Power) read with `pmset -g`, shown in the popover and not stored
 - thermal state
 - the frontmost app name and bundle identifier, saved with history samples
@@ -50,7 +50,7 @@ The history database may include battery identifiers, adapter information, telem
 
 New telemetry samples also preserve the original timestamp, numeric measurement precision, and measurement-set source so saved power charts use the same inputs as the live display. This payload does not add app or hardware identifiers or store charging-policy or energy-mode metadata.
 
-With More Precise, PowerLens stores a USB-C power total only when the connection scan and the power readings account for every directly connected port. An explicit zero counts. A successful empty scan with no reported output also records zero. A missing report, missing or duplicate port number, unmapped device or failed scan leaves the total unknown. The upper and lower bounds shown for partial readings stay in memory and are excluded from history and exports. Saved totals can indicate when connected devices drew power. They follow full-detail retention and are excluded from hourly and daily summaries. No device name, USB identifier, port number, individual port reading, coverage flag or sample counter is saved. CSV and JSON exports contain the original system load and omit the USB total.
+With More Precise, PowerLens stores a USB-C power total only when the connection scan and the power readings account for every directly connected port. An explicit zero counts, and a port that charges the Mac counts as zero. A successful empty scan with no reported output also records zero. A missing report, missing or duplicate port number, unmapped device or failed scan leaves the total unknown. The upper and lower bounds shown for partial readings stay in memory and are excluded from history and exports. Saved totals can indicate when connected devices drew power. They follow full-detail retention and are excluded from hourly and daily summaries. No device name, USB identifier, port number, individual port reading, coverage flag or sample counter is saved. CSV and JSON exports contain the original system load and omit the USB total.
 
 Before upgrading an older history schema, PowerLens creates a local recovery copy in the same folder, named after the schema it holds, such as `history.sqlite3.schema-v4.sqlite3`. Each copy contains the pre-upgrade database, including its existing identifiers, and is readable only by the file owner. It lets you go back to the previous version soon after an update. A copy is kept for 14 days, even if some of its samples are older than your retention window, and the next daily cleanup after that deletes it, including with **Forever**. With **Don't keep**, copies are deleted at the next cleanup instead of after 14 days. They are not uploaded.
 

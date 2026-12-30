@@ -10,8 +10,9 @@ enum USBPowerCoverage: String, Codable, Sendable {
             self = .scanFailed
             return
         }
-        // A power-only attachment is invisible until its first report, which
-        // can take about a minute. Count it even without a registry entry.
+        // A power-only attachment is invisible until its first reading, which
+        // can take about a minute without a port sensor. Count it even
+        // without a registry entry.
         if report.isComplete, !scan.hasUnmappedDevices, scan.ports.keys.allSatisfy(reportedPorts.contains) {
             self = .complete
         } else if scan.ports.isEmpty, !scan.hasUnmappedDevices, !report.samples.contains(where: { $0.watts > 0 }) {
@@ -34,6 +35,41 @@ extension TelemetrySnapshot {
         let rounded = usbPowerCoverage == .partial ? milliwatts.nextUp.rounded(.down) : milliwatts.rounded()
         return Int(exactly: rounded)
     }
+}
+
+/// What a USB-C port's own sensor reads right now. macOS's report, up to a
+/// minute old, remains the fallback for Macs and ports without one.
+struct LivePortReading: Equatable, Sendable {
+    let voltageV: Double
+    let currentA: Double
+
+    /// Mac laptops supply devices at about 5 V, and USB-C carries at most 5 A.
+    /// A much higher voltage is more likely a charger feeding the Mac, so
+    /// that port is left to macOS's report.
+    init?(voltageV: Double, currentA: Double) {
+        guard (0...6).contains(voltageV), (0...5).contains(currentA) else { return nil }
+        self.voltageV = voltageV
+        self.currentA = currentA
+    }
+
+    /// USB-C treats 0.8 V or less as off.
+    var isSupplying: Bool { voltageV > 0.8 }
+
+    /// `watts` is kept to the milliwatt, the precision of macOS's report.
+    func output(port: Int, named name: String?) -> PortPowerOutput {
+        PortPowerOutput(
+            portIndex: port, watts: (voltageV * currentA * 1_000).rounded() / 1_000,
+            voltageV: voltageV, currentA: currentA, allocatedW: nil,
+            deviceName: name, isLive: true
+        )
+    }
+}
+
+/// Rejects a Boolean, which also bridges to NSNumber.
+private func finiteNumber(_ value: Any?) -> NSNumber? {
+    guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+          value.doubleValue.isFinite else { return nil }
+    return value
 }
 
 /// A single PowerOutDetails read. Connection identity and freshness metadata
@@ -106,15 +142,21 @@ struct PortPowerReport {
         isComplete = complete && conflicts.isEmpty
     }
 
+    /// The ports with a power source attached: a charger, or a monitor or dock
+    /// that charges the Mac. Power flows one way through a port, so these send
+    /// nothing out. macOS lists its port controllers in port order without a
+    /// number, so a list with anything unexpected in it is ignored.
+    static func portsTakingPowerIn(_ controllers: Any?) -> Set<Int> {
+        let key = TelemetrySystemContract.PortControllerInfoKey.maxPower.rawValue
+        let controllers = controllers as? [[String: Any]] ?? []
+        return Set(controllers.indices.filter {
+            (finiteNumber(controllers[$0][key])?.doubleValue ?? 0) > 0
+        }.map { $0 + 1 })
+    }
+
     private static func parse(_ fields: [String: Any]) -> Sample? {
         typealias Key = TelemetrySystemContract.PowerOutDetailsKey
-        func number(_ key: Key) -> NSNumber? {
-            guard let value = fields[key.rawValue] as? NSNumber,
-                  CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite else {
-                return nil
-            }
-            return value
-        }
+        func number(_ key: Key) -> NSNumber? { finiteNumber(fields[key.rawValue]) }
         func positiveValue(_ key: Key) -> Double? {
             guard let value = number(key) else { return nil }
             let scaled = value.doubleValue / 1000

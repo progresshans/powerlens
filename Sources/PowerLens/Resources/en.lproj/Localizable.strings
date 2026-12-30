@@ -271,7 +271,7 @@
 "ui.flow.tooltip.port" = "USB-C port %1$@: %2$@ (%3$@ × %4$@)";
 "ui.flow.tooltip.portNamed" = "%1$@ (%2$@)";
 "ui.flow.tooltip.portMeasuring" = "USB-C port %@: measuring. macOS reports a port's power about a minute after a device is plugged in.";
-"ui.flow.tooltip.portTiming" = "Port readings are averaged over about a minute and can remain for up to a minute after a device is unplugged.";
+"ui.flow.tooltip.portTiming" = "Port readings update about once a minute and can remain for up to a minute after a device is unplugged.";
 "ui.flow.tooltip.adjust.inputFloor" = "The calculated input was below 0 W, so it is shown as 0 W and the battery value matches the system load.";
 "ui.flow.tooltip.adjust.inputRating" = "The calculated input exceeded the adapter rating (%@), so it is capped at the rating and the battery value is adjusted.";
 "ui.flow.tooltip.adjustedBatteryCharge" = "Displayed battery charge: %@ (calculated)";

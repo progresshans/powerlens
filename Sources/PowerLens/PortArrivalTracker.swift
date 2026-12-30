@@ -6,8 +6,9 @@ struct PendingPortOutput: Codable, Equatable, Sendable {
     let deviceName: String
 }
 
-/// USB enumeration updates before the roughly minute-long power average.
-/// A new connection must not inherit the previous connection's measurement.
+/// USB enumeration updates before macOS's once-a-minute power report, so a new
+/// connection must not inherit the previous connection's measurement. A port's
+/// own sensor is always current and takes the place of that report.
 final class PortArrivalTracker: @unchecked Sendable {
     private struct Arrival {
         var connection: USBPortConnection
@@ -24,6 +25,9 @@ final class PortArrivalTracker: @unchecked Sendable {
     private var lastSamples: [Int: PortPowerReport.Sample] = [:]
     private var stalePorts: Set<Int> = []
     private var hasRead = false
+    /// Set once any port's sensor has read a voltage on this Mac. Until then,
+    /// 0 V cannot tell an idle port from a sensor that does not work.
+    private var trustsSensors = false
 
     init(
         window: TimeInterval = PortArrivalTracker.defaultWindow,
@@ -35,7 +39,9 @@ final class PortArrivalTracker: @unchecked Sendable {
 
     func resolve(
         connections: [Int: USBPortConnection]?,
-        report: PortPowerReport
+        report: PortPowerReport,
+        live: [Int: LivePortReading] = [:],
+        portsTakingPowerIn: Set<Int> = []
     ) -> (outputs: [PortPowerOutput], pending: [PendingPortOutput], reportedPorts: Set<Int>) {
         lock.lock()
         defer { lock.unlock() }
@@ -51,7 +57,7 @@ final class PortArrivalTracker: @unchecked Sendable {
             stalePorts.formIntersection(present)
         }
         var reportedPorts = Set<Int>()
-        let outputs = report.samples.compactMap { sample -> PortPowerOutput? in
+        var outputs = report.samples.compactMap { sample -> PortPowerOutput? in
             guard let port = sample.portIndex else {
                 return sample.watts > 0 ? sample.output(named: nil) : nil
             }
@@ -66,6 +72,26 @@ final class PortArrivalTracker: @unchecked Sendable {
             reportedPorts.insert(port)
             guard sample.watts > 0 else { return nil }
             return sample.output(named: connections?[port]?.label)
+        }
+
+        if live.values.contains(where: \.isSupplying) { trustsSensors = true }
+        if trustsSensors {
+            // macOS can still list a device that was just unplugged.
+            outputs.removeAll { $0.portIndex.map { live[$0] != nil } ?? false }
+            reportedPorts.subtract(live.keys)
+        }
+        for (port, reading) in live.sorted(by: { $0.key < $1.key }) where reading.isSupplying {
+            arrivals[port]?.hasReported = true
+            reportedPorts.insert(port)
+            let output = reading.output(port: port, named: connections?[port]?.label)
+            if output.watts > 0 { outputs.append(output) }
+        }
+        // A port that takes power in sends nothing out. macOS's report for it
+        // can only describe the device that was there before.
+        for port in portsTakingPowerIn where live[port]?.isSupplying != true {
+            outputs.removeAll { $0.portIndex == port }
+            arrivals[port]?.hasReported = true
+            reportedPorts.insert(port)
         }
 
         let pending = arrivals

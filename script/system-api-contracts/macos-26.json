@@ -268,6 +268,11 @@
           "presence": "optional"
         },
         {
+          "path": "PortControllerInfo",
+          "allowedTypes": ["array"],
+          "presence": "optional"
+        },
+        {
           "path": "PowerTelemetryData.BatteryPower",
           "allowedTypes": ["number"],
           "presence": "optional"
@@ -344,6 +349,54 @@
         },
         {
           "key": "TB2T",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D1JV",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D1JI",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D2JV",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D2JI",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D3JV",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D3JI",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D4JV",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D4JI",
           "expectedDataType": "flt ",
           "expectedDataSize": 4,
           "presence": "optional"
