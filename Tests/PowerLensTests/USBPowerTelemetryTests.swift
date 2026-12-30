@@ -518,16 +518,21 @@ struct USBPowerTelemetryTests {
     }
 
     @Test
-    func aMeasuredOutputOutweighsAPortListedAsTakingPowerIn() throws {
+    func onlyALiveReadingOutweighsAPortThatTakesPowerIn() throws {
         let io = Platform()
-        io.devices = [1: .init(devices: [1: "Phone"]), 2: .init(devices: [2: "Watch"])]
-        io.controllers = Platform.chargers(4500, 4500, 0, 0)
-        io.records = [["PortIndex": 1, "Watts": 4200]]
         let sensors = Sensors()
         sensors.ports[1] = nil
+        let reader = LivePrecisionTelemetryReader(platform: io, smcPowerReader: sensors)
+        _ = try reader.readSnapshot()
+        // macOS took its reading just before a dock replaced the phone, and
+        // both show up in the same refresh.
+        io.devices = [1: .init(devices: [1: "Dock"]), 2: .init(devices: [2: "Watch"])]
+        io.controllers = Platform.chargers(65_000, 4500, 0, 0)
+        io.records = [["PortIndex": 1, "Watts": 4200, "AccumulatorCount": 59]]
         sensors.set(2, 5, 1)
-        let s = try LivePrecisionTelemetryReader(platform: io, smcPowerReader: sensors).readSnapshot()
-        #expect(s.recordedUSBOutputW == 9.2)
+        let s = try reader.readSnapshot()
+        #expect(s.portPowerOutputs?.map(\.portIndex) == [2])
+        #expect(s.recordedUSBOutputW == 5)
     }
 
     @Test

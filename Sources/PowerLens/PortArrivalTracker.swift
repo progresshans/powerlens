@@ -86,9 +86,10 @@ final class PortArrivalTracker: @unchecked Sendable {
             let output = reading.output(port: port, named: connections?[port]?.label)
             if output.watts > 0 { outputs.append(output) }
         }
-        // A port that takes power in sends nothing out, unless a reading says
-        // otherwise.
-        for port in portsTakingPowerIn where !reportedPorts.contains(port) {
+        // A port that takes power in sends nothing out. macOS's report for it
+        // can only describe the device that was there before.
+        for port in portsTakingPowerIn where live[port]?.isSupplying != true {
+            outputs.removeAll { $0.portIndex == port }
             arrivals[port]?.hasReported = true
             reportedPorts.insert(port)
         }
