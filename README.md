@@ -76,7 +76,7 @@ Notifications are optional. PowerLens shows a warning in the app while a problem
   <img src="docs/assets/screenshots/settings.png" width="720" alt="PowerLens Settings General pane with language, menu bar style previews, Dock, Open at Login, and notification options">
 </p>
 
-- **General**: language (English or Korean), menu bar style, Dock icon, Open at Login, and notifications.
+- **General**: language (English or Korean), appearance (System, Light, or Dark), menu bar style, Dock icon, Open at Login, and notifications.
 - **Measurement & History**: the measurement method (Automatic, Reliable, or More Precise) and how long history is kept.
 - **Updates**: Stable or Alpha channel and automatic update checks.
 
@@ -91,7 +91,7 @@ With **More Precise** active, the live flow separates power supplied to USB-C de
 
 The Dashboard and History charts open in **Overview**, which shows total system load including USB output. Choose **Mac · USB** to see the two separately. A sustained power warning also shows how much goes to USB devices. If that is more than the shortfall, PowerLens suggests powering them separately.
 
-macOS does not report how much power some hubs and other devices draw. PowerLens then shows limits instead of exact values. If the total is 24.3W and only one port reports 7.8W, you see **Mac ≤ 16.5W** and **USB Ports ≥ 7.8W**. A monitor, dock or hub that charges your Mac takes no power from it, so it does not cause these limits. The separate charts stay blank while such a device is connected. The Mac card shows how many readings its hourly average used. Older and summarized history shows only the total.
+Some hubs and other devices give no power reading. PowerLens then shows limits instead of exact values, and the separate charts stay blank. If the total is 24.3W and only one port reports 7.8W, you see **Mac ≤ 16.5W** and **USB Ports ≥ 7.8W**. A monitor, dock or hub that charges your Mac takes no power from it, so it does not cause this. The Mac card shows how many readings its hourly average used. Older and summarized history shows only the total.
 
 A reading PowerLens cannot get is shown as unknown, never as a healthy default. Battery power calculated from current and voltage is marked with `≈`.
 
