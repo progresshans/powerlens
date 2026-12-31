@@ -4,12 +4,12 @@ All notable changes to PowerLens will be documented in this file.
 
 PowerLens uses `0.x` versioning until the first stable `1.0` release.
 
-## [0.9.8] - 2026-12-31
+## [0.9.8] - 2027-01-01
 
 ### Added
 
 - Settings > General has an Appearance option: System, Light, or Dark. It applies to the Dashboard, Settings, and the popover; the menu bar icon still follows the menu bar.
-- With More Precise, the live power flow shows USB-C output separately from the Mac's own power use. Show Details lists each port and its device name when available. A newly connected device usually shows its power within a few seconds. If your Mac has no live reading for a port, the device can show Measuring for up to 90 seconds. If a hub or another device does not report its power, you see limits such as Mac ≤ 16.5W and USB ≥ 7.8W. A monitor or dock that charges your Mac takes no power from it, so it does not cause these limits. Power warnings use the total, including USB output.
+- With More Precise, the live power flow shows USB-C output separately from the Mac's own power use. The menu bar and the Mac Power card show the Mac's own use too, so their numbers can be lower than before while a USB-C device is connected. Show Details lists each port and its device name when available. A newly connected device usually shows its power within a few seconds. If your Mac has no live reading for a port, the device can show Measuring for up to 90 seconds. If a hub or another device does not report its power, you see limits such as Mac ≤ 16.5W and USB ≥ 7.8W. A monitor or dock that charges your Mac takes no power from it, so it does not cause these limits. Power warnings use the total, including USB output.
 - Choose Mac · USB above the Dashboard and History charts to see the two separately. Readings appear only when every connected port reports its power, so the lines stay blank while a hub or another device does not. History from before this update, and older history that PowerLens has summarized, shows only the total. The Mac card shows how many readings its hourly average used.
 
 ### Changed
