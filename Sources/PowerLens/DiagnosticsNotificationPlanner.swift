@@ -8,46 +8,42 @@ struct DiagnosticNotification: Equatable, Sendable {
 
 /// Pure notification policy. The live warning and menu badge are independent.
 struct DiagnosticsNotificationPlanner {
-    struct Record: Equatable, Sendable {
+    /// A battery that turns hot is news while it is already known to be warm,
+    /// so each severity is an incident of its own.
+    struct Incident: Hashable, Sendable {
+        let kind: DiagnosticKind
         let severity: DiagnosticSeverity
-        let timestamp: Date
     }
 
-    typealias History = [DiagnosticKind: Record]
-    var debounceInterval: TimeInterval = 30 * 60
+    /// When each incident that was reported was last seen.
+    typealias History = [Incident: Date]
+    var quietPeriod: TimeInterval = 30 * 60
 
-    /// Power warnings belong to one incident until the Mac has gone 30 minutes
-    /// without a confirmed shortfall. Brief gaps and changes of wording neither
-    /// end the incident nor send reminders. Other alerts keep their own timer.
+    /// An incident lasts until 30 minutes pass without it. Neither a brief gap,
+    /// such as a temperature hovering around its limit, nor a change of wording
+    /// ends it, and it sends no reminders.
     func plan(
         diagnostics: [DiagnosticItem],
         lastNotified: History,
         now: Date
     ) -> (notifications: [DiagnosticNotification], lastNotified: History) {
-        var updated: History = [:]
-        if let power = lastNotified[.powerDeliveryShortfall], isRecent(power, now: now) {
-            updated[.powerDeliveryShortfall] = power
-        }
-
+        var updated = lastNotified.filter { isRecent($0.value, now: now) }
         var notifications: [DiagnosticNotification] = []
-        for item in diagnostics where item.severity != .info {
-            let previous = updated[item.kind] ?? lastNotified[item.kind]
-            let record = Record(severity: item.severity, timestamp: now)
-            if let previous, isRecent(previous, now: now),
-               !(previous.severity == .caution && item.severity == .warning) {
-                // Only a shortfall extends the quiet period while it persists.
-                updated[item.kind] = item.kind == .powerDeliveryShortfall ? record : previous
-                continue
-            }
 
-            updated[item.kind] = record
-            notifications.append(DiagnosticNotification(kind: item.kind, title: item.title, body: item.message))
+        for item in diagnostics where item.severity != .info {
+            let incident = Incident(kind: item.kind, severity: item.severity)
+            if updated[incident] == nil {
+                notifications.append(DiagnosticNotification(kind: item.kind, title: item.title, body: item.message))
+            }
+            updated[incident] = now
+            // A hot battery is also a warm one. Cooling down is no news.
+            updated[Incident(kind: item.kind, severity: .caution)] = now
         }
         return (notifications, updated)
     }
 
-    private func isRecent(_ record: Record, now: Date) -> Bool {
-        let age = now.timeIntervalSince(record.timestamp)
-        return age >= 0 && age < debounceInterval
+    private func isRecent(_ lastSeen: Date, now: Date) -> Bool {
+        let age = now.timeIntervalSince(lastSeen)
+        return age >= 0 && age < quietPeriod
     }
 }

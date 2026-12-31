@@ -366,7 +366,7 @@
 "insights.health.empty" = "최대 용량은 며칠에서 몇 주에 걸쳐 바뀌어요. 기록이 쌓이면 여기에 보여요.";
 
 "notifications.toggle" = "알림 받기";
-"notifications.description" = "들어오는 전력이 모자라거나 배터리가 뜨거우면 알려드려요";
+"notifications.description" = "들어오는 전력이 모자라거나 배터리가 따뜻해지면 알려드려요";
 "insights.export" = "내보내기";
 "insights.export.failed.title" = "기록을 내보내지 못했어요";
 "insights.export.noSamples" = "이 기간에는 내보낼 기록이 없어요.";

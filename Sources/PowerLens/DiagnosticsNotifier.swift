@@ -112,7 +112,7 @@ final class DiagnosticsNotifier {
             center.post(request) { [weak self] success in
                 guard let self, deliveryAttempts[kind] == attempt else { return }
                 deliveryAttempts[kind] = nil
-                if !success { lastNotified[kind] = nil }
+                if !success { lastNotified = lastNotified.filter { $0.key.kind != kind } }
             }
         }
     }

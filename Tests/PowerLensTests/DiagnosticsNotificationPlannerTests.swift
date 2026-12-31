@@ -97,8 +97,7 @@ struct DiagnosticsNotificationPlannerTests {
         )
 
         #expect(result.notifications.map(\.title) == [warningTitle])
-        #expect(result.lastNotified.keys.contains(.powerDeliveryShortfall))
-        #expect(!result.lastNotified.keys.contains(.managedCharging))
+        #expect(Set(result.lastNotified.keys.map(\.kind)) == [.powerDeliveryShortfall])
     }
 
     @Test
@@ -165,7 +164,7 @@ struct DiagnosticsNotificationPlannerTests {
         let first = planner.plan(diagnostics: [item("Slow Charger Detected")], lastNotified: [:], now: now)
         let cleared = planner.plan(diagnostics: [], lastNotified: first.lastNotified, now: now.addingTimeInterval(60))
         #expect(cleared.notifications.isEmpty)
-        #expect(cleared.lastNotified.keys.contains(.powerDeliveryShortfall))
+        #expect(cleared.lastNotified == first.lastNotified)
 
         let recurred = planner.plan(
             diagnostics: [item("Slow Charger Detected")],
@@ -215,5 +214,57 @@ struct DiagnosticsNotificationPlannerTests {
         #expect(second.notifications.map(\.title) == ["Hot"])
         let third = planner.plan(diagnostics: [power, hot], lastNotified: second.lastNotified, now: start.addingTimeInterval(20))
         #expect(third.notifications.isEmpty)
+    }
+
+    /// Feeds one sample every 10 seconds and returns the titles sent.
+    private func sent(minutes: Int, _ diagnostics: (Int) -> [DiagnosticItem]) -> [String] {
+        let planner = DiagnosticsNotificationPlanner()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var history: DiagnosticsNotificationPlanner.History = [:]
+        return stride(from: 0, to: minutes * 60, by: 10).flatMap { second in
+            let result = planner.plan(
+                diagnostics: diagnostics(second), lastNotified: history, now: start.addingTimeInterval(Double(second))
+            )
+            history = result.lastNotified
+            return result.notifications.map(\.title)
+        }
+    }
+
+    @Test
+    func aTemperatureAroundItsLimitAlertsOnce() {
+        let warm = L10n.text("diag.temperatureWarm.title")
+        func battery(_ celsius: Double) -> [DiagnosticItem] {
+            makeTelemetrySnapshot(batteryTemperatureC: celsius).diagnostics.filter { $0.kind == .temperatureHigh }
+        }
+        let atLimit = battery(36.0), belowLimit = battery(35.9)
+        #expect(atLimit.map(\.title) == [warm] && belowLimit.isEmpty)
+
+        #expect(sent(minutes: 120) { $0.isMultiple(of: 20) ? atLimit : belowLimit } == [warm])
+        // Normal for 29 minutes is still the same spell. Half an hour is not.
+        #expect(sent(minutes: 60) { (600..<600 + 29 * 60).contains($0) ? belowLimit : atLimit } == [warm])
+        #expect(sent(minutes: 60) { (600..<600 + 31 * 60).contains($0) ? belowLimit : atLimit } == [warm, warm])
+    }
+
+    @Test
+    func aProblemThatLastsIsNotReportedAgain() {
+        let worn = item("Worn", severity: .caution, kind: .batteryHealthWear)
+        #expect(sent(minutes: 300) { _ in [worn] } == ["Worn"])
+    }
+
+    @Test
+    func aHotBatteryAlertsOncePerHotSpell() {
+        let warm = item("Warm", severity: .caution, kind: .temperatureHigh)
+        let hot = item("Hot", kind: .temperatureHigh)
+        // Warm, then hovering around the hot limit, then warm again.
+        let titles = sent(minutes: 90) { second in
+            switch second / 60 {
+            case 0..<5, 25..<60: [warm]
+            case 5..<25: [second.isMultiple(of: 20) ? hot : warm]
+            default: [hot]
+            }
+        }
+        #expect(titles == ["Warm", "Hot", "Hot"])
+        // Cooling down from hot is no news.
+        #expect(sent(minutes: 60) { [$0 < 600 ? hot : warm] } == ["Hot"])
     }
 }

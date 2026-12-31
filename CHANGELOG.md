@@ -23,7 +23,7 @@ PowerLens uses `0.x` versioning until the first stable `1.0` release.
 
 - PowerLens recognizes when macOS deliberately runs on battery power while plugged in. When available, the popover and Dashboard show why charging is delayed, the configured limit and when macOS expects charging to finish. You still get a warning when a working charger cannot keep up.
 - When the battery is at 100% despite a charge limit, PowerLens can explain whether macOS charged it fully to check the battery level or because you requested it.
-- A power shortfall now sends one notification, and another only after 30 minutes without a shortfall. The warning stays visible in the app while the problem lasts. A battery that goes from warm to hot alerts right away.
+- A power shortfall, a warm battery or a worn battery now sends one notification, and another only after 30 minutes without that problem. Before, a temperature around 36°C could send several within a minute. The warning stays visible in the app while the problem lasts. A battery that goes from warm to hot alerts right away.
 
 ### Contributors
 
