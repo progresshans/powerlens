@@ -4,6 +4,31 @@ All notable changes to PowerLens will be documented in this file.
 
 PowerLens uses `0.x` versioning until the first stable `1.0` release.
 
+## [0.9.8] - 2027-01-01
+
+### Added
+
+- Settings > General has an Appearance option: System, Light, or Dark. It applies to the Dashboard, Settings, and the popover; the menu bar icon still follows the menu bar.
+- With More Precise, the live power flow shows USB-C output separately from the Mac's own power use. The menu bar and the Mac Power card show the Mac's own use too, so their numbers can be lower than before while a USB-C device is connected. Show Details lists each port and its device name when available. A newly connected device usually shows its power within a few seconds. If your Mac has no live reading for a port, the device can show Measuring for up to 90 seconds. If a hub or another device does not report its power, you see limits such as Mac ≤ 16.5W and USB ≥ 7.8W. A monitor or dock that charges your Mac takes no power from it, so it does not cause these limits. Power warnings use the total, including USB output.
+- Choose Mac · USB above the Dashboard and History charts to see the two separately. Readings appear only when every connected port reports its power, so the lines stay blank while a hub or another device does not. History from before this update, and older history that PowerLens has summarized, shows only the total. The Mac card shows how many readings its hourly average used.
+
+### Changed
+
+- When the battery keeps making up a power shortfall, the warning shows how much of the total goes to USB devices. If that is more than the shortfall, it suggests powering them separately.
+- The power flow now starts or ends its strands on one line even when the labels differ in width. Where strands split or meet, the shared stretch is drawn as one strand instead of two overlapping layers of color, glow, and moving light.
+- Using Significant Energy now ranks apps by the energy macOS attributes to each one: CPU, GPU, and Neural Engine work, including the helper processes and system services working for the app, such as video decoding. Before, CPU time was read in the wrong unit, so apps were ordered almost entirely by how often they woke the processor. PowerLens itself is left out, and so are macOS's own background agents, such as the menu bar and the window manager. The list now appears about 3 seconds after the popover or Dashboard opens instead of about 12.
+- Updated Sparkle to 2.11.1.
+
+### Fixed
+
+- PowerLens recognizes when macOS deliberately runs on battery power while plugged in. When available, the popover and Dashboard show why charging is delayed, the configured limit and when macOS expects charging to finish. You still get a warning when a working charger cannot keep up.
+- When the battery is at 100% despite a charge limit, PowerLens can explain whether macOS charged it fully to check the battery level or because you requested it.
+- A power shortfall, a warm battery or a worn battery now sends one notification, and another only after 30 minutes without that problem. Before, a temperature around 36°C could send several within a minute. The warning stays visible in the app while the problem lasts. A battery that goes from warm to hot alerts right away.
+
+### Contributors
+
+- @kdhhuns2000 made their first contribution, showing how much power your Mac sends to connected USB-C devices, in total and for each port (#83).
+
 ## [0.9.7] - 2026-11-26
 
 ### Added

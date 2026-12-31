@@ -97,6 +97,42 @@ struct DiagnosticItem: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Power a USB-C port supplies to a connected device, such as a phone.
+///
+/// macOS reports one reading a minute and may keep a port's last one for up to
+/// a minute after its device is unplugged.
+struct PortPowerOutput: Codable, Equatable, Sendable {
+    let portIndex: Int?
+    let watts: Double
+    let voltageV: Double?
+    let currentA: Double?
+    /// The power macOS set aside for the device on this port.
+    let allocatedW: Double?
+    /// The USB device on this port, such as "iPhone". Nil for a device that
+    /// only draws power.
+    let deviceName: String?
+    /// Read from the port's own sensor with this snapshot, not macOS's report.
+    let isLive: Bool
+
+    init(
+        portIndex: Int?,
+        watts: Double,
+        voltageV: Double?,
+        currentA: Double?,
+        allocatedW: Double?,
+        deviceName: String? = nil,
+        isLive: Bool = false
+    ) {
+        self.portIndex = portIndex
+        self.watts = watts
+        self.voltageV = voltageV
+        self.currentA = currentA
+        self.allocatedW = allocatedW
+        self.deviceName = deviceName
+        self.isLive = isLive
+    }
+}
+
 struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let timestamp: Date
@@ -145,7 +181,18 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
     /// exports and snapshots loaded from the history database remain valid.
     /// PowerLens strips it before persistence because the first version of this
     /// feature is presentation-only.
-    let chargingPolicyStatus: ObservedChargingPolicyStatus?
+    private(set) var chargingPolicyStatus: ObservedChargingPolicyStatus?
+    /// The live action and optional completion estimate are not historical data.
+    private(set) var chargingDecision: ChargingDecision?
+    private(set) var estimatedChargeCompletion: Date?
+    /// Ports supplying power to connected devices. Nil when the reading is
+    /// unavailable, empty when no port supplies power. Not saved in history.
+    private(set) var portPowerOutputs: [PortPowerOutput]?
+    /// USB devices plugged in moments ago whose power macOS has not reported
+    /// yet. Not saved in history.
+    private(set) var pendingPortOutputs: [PendingPortOutput]?
+    /// Live-only confidence in the total, independent of the UI measuring window.
+    private(set) var usbPowerCoverage: USBPowerCoverage?
 
     var batteryPowerIsDerived: Bool {
         batteryPowerSource?.isDerived == true
@@ -185,7 +232,10 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
         serialNumber: String?,
         frontmostAppBundleID: String? = nil,
         frontmostAppName: String?,
-        chargingPolicyStatus: ObservedChargingPolicyStatus? = nil
+        chargingPolicyStatus: ObservedChargingPolicyStatus? = nil,
+        portPowerOutputs: [PortPowerOutput]? = nil,
+        pendingPortOutputs: [PendingPortOutput]? = nil,
+        usbPowerCoverage: USBPowerCoverage? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -221,46 +271,42 @@ struct TelemetrySnapshot: Identifiable, Codable, Equatable, Sendable {
         self.frontmostAppBundleID = frontmostAppBundleID
         self.frontmostAppName = frontmostAppName
         self.chargingPolicyStatus = chargingPolicyStatus
+        self.portPowerOutputs = portPowerOutputs
+        self.pendingPortOutputs = pendingPortOutputs
+        self.usbPowerCoverage = usbPowerCoverage ?? portPowerOutputs.map { _ in
+            pendingPortOutputs?.isEmpty == false ? .partial : .complete
+        }
     }
 
     func withChargingPolicyStatus(
-        _ chargingPolicyStatus: ObservedChargingPolicyStatus?
+        _ chargingPolicyStatus: ObservedChargingPolicyStatus?,
+        decision: ChargingDecision? = nil,
+        estimatedCompletion: Date? = nil
     ) -> TelemetrySnapshot {
-        TelemetrySnapshot(
-            id: id,
-            timestamp: timestamp,
-            batteryLevel: batteryLevel,
-            powerSource: powerSource,
-            isCharging: isCharging,
-            isCharged: isCharged,
-            externalConnected: externalConnected,
-            timeToEmptyMinutes: timeToEmptyMinutes,
-            timeToFullMinutes: timeToFullMinutes,
-            designCapacityMah: designCapacityMah,
-            fullChargeCapacityMah: fullChargeCapacityMah,
-            nominalCapacityMah: nominalCapacityMah,
-            cycleCount: cycleCount,
-            designCycleCount: designCycleCount,
-            batteryHealthText: batteryHealthText,
-            batteryHealthCondition: batteryHealthCondition,
-            batteryTemperatureC: batteryTemperatureC,
-            batteryVoltageV: batteryVoltageV,
-            batteryCurrentA: batteryCurrentA,
-            batteryPowerW: batteryPowerW,
-            batteryPowerSource: batteryPowerSource,
-            adapterDescription: adapterDescription,
-            adapterMaxPowerW: adapterMaxPowerW,
-            adapterInputPowerW: adapterInputPowerW,
-            adapterVoltageV: adapterVoltageV,
-            adapterCurrentA: adapterCurrentA,
-            systemLoadW: systemLoadW,
-            powerMeasurementSetSource: powerMeasurementSetSource,
-            lowPowerModeEnabled: lowPowerModeEnabled,
-            thermalState: thermalState,
-            serialNumber: serialNumber,
-            frontmostAppBundleID: frontmostAppBundleID,
-            frontmostAppName: frontmostAppName,
-            chargingPolicyStatus: chargingPolicyStatus
-        )
+        var copy = self
+        copy.chargingPolicyStatus = chargingPolicyStatus
+        copy.chargingDecision = externalConnected ? decision : nil
+        // Omit expired dates and distant scheduling sentinels.
+        if externalConnected, let estimatedCompletion,
+           estimatedCompletion > timestamp,
+           estimatedCompletion.timeIntervalSince(timestamp) <= 7 * 86_400 {
+            copy.estimatedChargeCompletion = estimatedCompletion
+        } else {
+            copy.estimatedChargeCompletion = nil
+        }
+        return copy
+    }
+
+    /// Both storage and export use the original measurements and provenance.
+    /// Changing a live charging policy alone must preserve connected devices.
+    var historySnapshot: Self {
+        var copy = self
+        copy.chargingPolicyStatus = nil
+        copy.chargingDecision = nil
+        copy.estimatedChargeCompletion = nil
+        copy.portPowerOutputs = nil
+        copy.pendingPortOutputs = nil
+        copy.usbPowerCoverage = nil
+        return copy
     }
 }

@@ -15,14 +15,18 @@ Release notarization is handled by Apple during packaging, outside the running a
 PowerLens may read the following local information, depending on what macOS and the hardware expose:
 
 - battery percentage, charging state, charged state, and time estimates
+- the configured charge limit, optimized charging status, current macOS charging decision and estimated completion time when available. PowerLens reads these locally from PowerUI and keeps them out of history and exports. It does not change charging settings or read system logs to determine the reason for a delay
 - battery capacity, cycle count, health, temperature, voltage, current, and power
 - battery serial number or hardware battery identifier
 - adapter description, negotiated input power, voltage, current, and rated power
 - estimated system load and low power mode state
+- USB product names, port numbers, per-port power, voltage, current, and allocated power, and which ports a charger or another power source is connected to when More Precise is active, including when selected by Automatic
 - the current energy mode (Automatic, Low Power, or High Power) read with `pmset -g`, shown in the popover and not stored
 - thermal state
 - the frontmost app name and bundle identifier, saved with history samples
-- CPU time and idle wakeups of running apps and their helper processes, with each app's name and location, to list the apps using the most energy in the popover and Dashboard; this is sampled only while one of them is open and is not stored
+- the CPU, GPU, and Neural Engine energy macOS attributes to each running app, including its helper processes and the system services working for it, with each app's name and location, to list the apps using the most energy in the popover and Dashboard; this is sampled only while one of them is open and is not stored
+
+PowerLens checks USB connections on each More Precise refresh. It rechecks product names and port mappings after a minute. If that lookup fails, PowerLens keeps the last known name and port while the same entry remains attached and will retry on every refresh. A successful scan drops entries that are no longer present. It uses temporary registry entry IDs and the power sample counter to recognize a reconnection while macOS still reports the previous device’s power. These values, device names, and per-port readings stay in memory and are excluded from history and exports. Total system power includes power supplied to USB devices.
 
 ## Data Stored Locally
 
@@ -45,6 +49,8 @@ This JSON file helps distinguish an unavailable hardware service from a macOS AP
 The history database may include battery identifiers, adapter information, telemetry samples, and the frontmost app name and bundle identifier. This data stays on the Mac unless you manually share, back up, or sync that directory.
 
 New telemetry samples also preserve the original timestamp, numeric measurement precision, and measurement-set source so saved power charts use the same inputs as the live display. This payload does not add app or hardware identifiers or store charging-policy or energy-mode metadata.
+
+With More Precise, PowerLens stores a USB-C power total only when the connection scan and the power readings account for every directly connected port. An explicit zero counts, and a port that charges the Mac counts as zero. A successful empty scan with no reported output also records zero. A missing report, missing or duplicate port number, unmapped device or failed scan leaves the total unknown. The upper and lower bounds shown for partial readings stay in memory and are excluded from history and exports. Saved totals can indicate when connected devices drew power. They follow full-detail retention and are excluded from hourly and daily summaries. No device name, USB identifier, port number, individual port reading, coverage flag or sample counter is saved. CSV and JSON exports contain the original system load and omit the USB total.
 
 Before upgrading an older history schema, PowerLens creates a local recovery copy in the same folder, named after the schema it holds, such as `history.sqlite3.schema-v4.sqlite3`. Each copy contains the pre-upgrade database, including its existing identifiers, and is readable only by the file owner. It lets you go back to the previous version soon after an update. A copy is kept for 14 days, even if some of its samples are older than your retention window, and the next daily cleanup after that deletes it, including with **Forever**. With **Don't keep**, copies are deleted at the next cleanup instead of after 14 days. They are not uploaded.
 

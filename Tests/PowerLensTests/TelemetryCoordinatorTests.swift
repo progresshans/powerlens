@@ -59,6 +59,20 @@ struct TelemetryCoordinatorTests {
         #expect(policyReader.readCount == 1)
     }
 
+    @Test(arguments: [TelemetryEnginePreference.auto, .compatible, .livePrecision])
+    func currentActionIsRequestedOnlyWithExternalPower(preference: TelemetryEnginePreference) throws {
+        for connected in [false, true] {
+            let source = StubReader(snapshot: makeTelemetrySnapshot(externalConnected: connected))
+            let reader = StubChargingPolicyReader(status: .manualLimit(targetPercent: 90))
+            let result = try TelemetryCoordinator(
+                compatibleReader: source, livePrecisionReader: source, chargingPolicyReader: reader
+            ).readSnapshot(preference: preference)
+            #expect(reader.requestedDecision == connected)
+            #expect(result.snapshot.chargingPolicyStatus?.targetPercent == 90)
+            #expect(result.snapshot.chargingDecision?.state == (connected ? .optimized(.paused) : nil))
+        }
+    }
+
     @Test
     func legacySnapshotWithoutLiveOnlyFieldsStillDecodes() throws {
         let snapshotID = UUID()
@@ -126,6 +140,8 @@ private final class StubChargingPolicyReader:
     private let lock = NSLock()
     private let status: ObservedChargingPolicyStatus
     private var storedReadCount = 0
+    private var decisionRequested = false
+    var requestedDecision: Bool { lock.withLock { decisionRequested } }
 
     init(status: ObservedChargingPolicyStatus) {
         self.status = status
@@ -137,13 +153,15 @@ private final class StubChargingPolicyReader:
         }
     }
 
-    func readChargingPolicyObservation() -> ChargingPolicyObservation {
+    func readChargingPolicyObservation(includeDecision: Bool) -> ChargingPolicyObservation {
         lock.withLock {
             storedReadCount += 1
+            decisionRequested = includeDecision
         }
         return ChargingPolicyObservation(
             status: status,
-            diagnostic: .compatiblePowerUI
+            diagnostic: .compatiblePowerUI,
+            decision: includeDecision ? .init(state: .optimized(.paused)) : nil
         )
     }
 }

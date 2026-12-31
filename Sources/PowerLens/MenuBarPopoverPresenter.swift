@@ -64,6 +64,14 @@ final class MenuBarPopoverPresenter: NSObject, NSPopoverDelegate {
         popover.performClose(nil)
     }
 
+    /// `nil` follows the menu bar, as the popover always did.
+    func setAppearance(named name: NSAppearance.Name?) {
+        guard popover.appearance?.name != name else {
+            return
+        }
+        popover.appearance = name.flatMap(NSAppearance.init(named:))
+    }
+
     /// Called on every defaults change; rebuilds only when the language
     /// changed, so writing an unrelated setting never interrupts the popover.
     func refreshLocalizedViews(snapshot: TelemetrySnapshot?) {

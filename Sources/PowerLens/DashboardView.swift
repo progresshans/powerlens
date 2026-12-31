@@ -86,11 +86,13 @@ struct DashboardView: View {
     private func sidebarStatus(_ snapshot: TelemetrySnapshot, presentation: LivePowerPresentation) -> some View {
         let status = presentation.status
         let battery = presentation.battery
-        let mac = presentation.readings.systemPower?.formatted ?? L10n.text("common.none")
+        let mac = presentation.macPower?.formatted ?? L10n.text("common.none")
+        let spokenMac = presentation.macPower?.bound?.spoken ?? mac
 
         return VStack(alignment: .leading, spacing: 6) {
             StatusCapsule(title: status.capsuleTitle, systemImage: status.capsuleSymbol, tone: status.tone)
             Text(L10n.tr("sidebar.status.detail", battery.value, mac))
+                .accessibilityLabel(L10n.tr("sidebar.status.detail", battery.value, spokenMac))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -117,7 +119,7 @@ struct DashboardView: View {
                         }
                     case .battery:
                         if let snapshot = store.latest {
-                            DashboardBatteryPage(snapshot: snapshot)
+                            DashboardBatteryPage(snapshot: snapshot, chargingExplanation: store.live.presentation?.chargingExplanation)
                         }
                     case .history:
                         historyPage

@@ -28,6 +28,7 @@ enum LensPalette {
     static let charger = Color(nsColor: .systemBlue)
     static let battery = Color(nsColor: .systemGreen)
     static let mac = Color(nsColor: .systemIndigo)
+    static let devices = Color(nsColor: .systemTeal)
     static let lowPower = Color(nsColor: .systemYellow)
     static let caution = Color(nsColor: .systemOrange)
     static let warning = Color(nsColor: .systemRed)

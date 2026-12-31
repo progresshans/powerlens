@@ -18,6 +18,7 @@ struct PowerStatusPresentation: Equatable, Sendable {
     let capsuleSymbol: String
     let title: String
     let subtitle: String
+    private(set) var spokenSubtitle: String?
 
     init(tone: StatusTone, capsuleTitle: String, capsuleSymbol: String, title: String, subtitle: String) {
         self.tone = tone
@@ -29,6 +30,7 @@ struct PowerStatusPresentation: Equatable, Sendable {
 
     init(snapshot: TelemetrySnapshot, resolvedState: ResolvedPowerState?, readings suppliedReadings: PowerFlowReadings? = nil) {
         let readings = suppliedReadings ?? PowerFlowReadings(snapshot: snapshot)
+        let macPower = readings.macPower
 
         if !snapshot.externalConnected {
             tone = .neutral
@@ -39,8 +41,11 @@ struct PowerStatusPresentation: Equatable, Sendable {
             } else {
                 title = snapshot.statusHeadline(resolvedState: resolvedState)
             }
-            if let system = readings.systemPower {
-                subtitle = L10n.tr("status.subtitle.macUsing", system.formatted)
+            if let split = readings.deviceSplit, split.isPartial {
+                subtitle = split.summary()
+                spokenSubtitle = split.summary(spoken: true)
+            } else if let macPower {
+                subtitle = L10n.tr("status.subtitle.macUsing", macPower.spoken)
             } else {
                 subtitle = snapshot.statusSubheadline(resolvedState: resolvedState)
             }
@@ -66,7 +71,13 @@ struct PowerStatusPresentation: Equatable, Sendable {
             : snapshot.managedChargingState
 
         if let managedHeadline = snapshot.managedChargingHeadline(for: managedState) {
-            (tone, capsuleTitle, capsuleSymbol) = Self.capsule(for: externalState)
+            if case let .reported(state, _) = managedState, state.isOptimizedDelay {
+                tone = .charger
+                capsuleTitle = L10n.text("decision.badge")
+                capsuleSymbol = "clock.fill"
+            } else {
+                (tone, capsuleTitle, capsuleSymbol) = Self.capsule(for: externalState)
+            }
             title = managedHeadline
             subtitle = snapshot.statusSubheadline(resolvedState: resolvedState)
             return
@@ -90,9 +101,20 @@ struct PowerStatusPresentation: Equatable, Sendable {
         case .charging:
             title = L10n.text("status.title.charging")
             if readings.state == .charging,
-               let system = readings.systemPower,
+               let macPower,
                let battery = readings.batteryPower {
-                subtitle = L10n.tr("status.subtitle.chargingSplit", system.formatted, battery.formatted)
+                if let split = readings.deviceSplit {
+                    subtitle = split.summary(charging: battery.formatted)
+                    if split.isPartial {
+                        spokenSubtitle = split.summary(charging: battery.formatted, spoken: true)
+                    }
+                } else if macPower.bound != nil {
+                    let key = "status.subtitle.chargingPartial"
+                    subtitle = L10n.tr(key, macPower.formatted, battery.formatted)
+                    spokenSubtitle = L10n.tr(key, macPower.spoken, battery.formatted)
+                } else {
+                    subtitle = L10n.tr("status.subtitle.chargingSplit", macPower.formatted, battery.formatted)
+                }
             } else {
                 subtitle = snapshot.statusSubheadline(resolvedState: resolvedState)
             }
@@ -233,7 +255,7 @@ struct MetricTilePresentation: Equatable, Sendable {
         }
 
         return Self(
-            label: L10n.text("ui.metric.health"),
+            label: L10n.text("tile.capacity"),
             symbol: "heart.fill",
             value: snapshot.chargeHealthPercent.map(Formatters.percent) ?? L10n.text("common.none"),
             caption: snapshot.batteryHealthSummary,

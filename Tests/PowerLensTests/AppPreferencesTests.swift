@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import PowerLens
 
@@ -54,6 +54,38 @@ struct AppPreferencesTests {
         #expect(MenuBarDisplayStylePreference.allCases.map(\.rawValue) == [
             "powerLens", "powerText", "nativeBattery", "percentInside", "nativeBatteryOnly",
         ])
+    }
+
+    @Test
+    func appearanceDefaultsToFollowingTheSystem() {
+        let defaults = UserDefaults.standard
+        let previousValue = defaults.object(forKey: AppearancePreference.storageKey)
+        defer { restore(previousValue, forKey: AppearancePreference.storageKey, in: defaults) }
+
+        defaults.removeObject(forKey: AppearancePreference.storageKey)
+
+        #expect(AppearancePreference.current == .system)
+        #expect(AppearancePreference.current.appearanceName == nil)
+    }
+
+    @Test
+    func appearanceReadsStoredValueAndIgnoresUnknownOnes() {
+        let defaults = UserDefaults.standard
+        let previousValue = defaults.object(forKey: AppearancePreference.storageKey)
+        defer { restore(previousValue, forKey: AppearancePreference.storageKey, in: defaults) }
+
+        defaults.set(AppearancePreference.dark.rawValue, forKey: AppearancePreference.storageKey)
+        #expect(AppearancePreference.current == .dark)
+
+        defaults.set("sepia", forKey: AppearancePreference.storageKey)
+        #expect(AppearancePreference.current == .system)
+    }
+
+    @Test
+    func appearanceOptionsKeepTheirStoredNamesAndMapToAppKit() {
+        // Raw values are persisted in user defaults.
+        #expect(AppearancePreference.allCases.map(\.rawValue) == ["system", "light", "dark"])
+        #expect(AppearancePreference.allCases.map(\.appearanceName) == [nil, .aqua, .darkAqua])
     }
 
     @Test

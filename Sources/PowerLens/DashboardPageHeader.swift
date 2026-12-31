@@ -5,6 +5,7 @@ struct DashboardPageHeader: View {
     let meta: (Date) -> String?
     let title: String
     let subtitle: String?
+    var spokenSubtitle: String?
     let showsRefresh: Bool
     var refresh: () -> Void = {}
 
@@ -32,6 +33,7 @@ struct DashboardPageHeader: View {
                     .padding(.top, 2)
                 if let subtitle {
                     Text(subtitle)
+                        .accessibilityLabel(spokenSubtitle ?? subtitle)
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

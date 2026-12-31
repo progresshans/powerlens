@@ -83,6 +83,7 @@ struct DashboardMetricCard<Visual: View>: View {
     let systemImage: String
     let iconTint: Color
     let value: String
+    var spokenValue: String?
     var unit: String?
     var trailingNote: String?
     let caption: String
@@ -106,6 +107,7 @@ struct DashboardMetricCard<Visual: View>: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(value)
+                    .accessibilityLabel(spokenValue ?? value)
                     .font(.system(size: 28, weight: .semibold))
                     .monospacedDigit()
                     .lineLimit(1)
@@ -163,7 +165,7 @@ struct InsightRow: View {
     }
 }
 
-/// The last hour of input and Mac power from the in-memory trace.
+/// The last hour of input and total system power, including USB output.
 struct RecentPowerChart: View {
     let samples: [RecentPowerSample]
     var showsInput = true
@@ -196,6 +198,7 @@ struct RecentPowerChart: View {
     }
 
     var body: some View {
+        let totalLabel = L10n.text("dashboard.lastHour.total")
         Chart {
             if showsInput {
                 ForEach(samples) { sample in
@@ -221,8 +224,8 @@ struct RecentPowerChart: View {
                 if let system = sample.systemW {
                     LineMark(
                         x: .value("time", sample.date),
-                        y: .value("mac", system),
-                        series: .value("series", "mac")
+                        y: .value(totalLabel, system),
+                        series: .value("series", "system")
                     )
                     .foregroundStyle(LensPalette.mac)
                     .interpolationMethod(.monotone)

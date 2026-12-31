@@ -32,14 +32,18 @@ struct PowerFlowGraphTests {
         ])
     }
 
-    @Test
-    func batteryAssistMergesChargerAndBatteryIntoMac() {
-        let graph = graph(makeTelemetrySnapshot(
+    private var batteryAssistSnapshot: TelemetrySnapshot {
+        makeTelemetrySnapshot(
             batteryCurrentA: -0.4,
             batteryPowerW: 3.8,
             adapterInputPowerW: 9.1,
             systemLoadW: 12.9
-        ))
+        )
+    }
+
+    @Test
+    func batteryAssistMergesChargerAndBatteryIntoMac() {
+        let graph = graph(batteryAssistSnapshot)
 
         #expect(graph.state == .underpowered)
         #expect(graph.sources.map(\.endpoint) == [.charger, .battery])
@@ -128,7 +132,7 @@ struct PowerFlowGraphTests {
     }
 
     @Test
-    func splitStrandsShareTheSourceAnchorAndLandOnEachDestination() {
+    func splitStrandsShareTheSourceAnchorAndEndOnOneLine() {
         let layout = PowerFlowRibbonLayout(
             graph: graph(chargingSnapshot),
             size: CGSize(width: 308, height: 104),
@@ -137,10 +141,86 @@ struct PowerFlowGraphTests {
         )
 
         #expect(layout.ribbons.allSatisfy { $0.start == CGPoint(x: 40 + 12, y: 52) })
+        // The wider battery label sets the line, so both strands run the same
+        // length and the narrower Mac label sits a little further out.
         #expect(layout.ribbons.map(\.end) == [
-            CGPoint(x: 308 - 50 - 12, y: 26),
+            CGPoint(x: 308 - 60 - 12, y: 26),
             CGPoint(x: 308 - 60 - 12, y: 78),
         ])
+    }
+
+    @Test
+    func mergingStrandsStartOnOneLine() {
+        let layout = PowerFlowRibbonLayout(
+            graph: graph(batteryAssistSnapshot),
+            size: CGSize(width: 308, height: 104),
+            metrics: .compact,
+            labelWidths: [.charger: 49.5, .battery: 52.5, .mac: 46]
+        )
+
+        #expect(layout.ribbons.map(\.start) == [
+            CGPoint(x: 52.5 + 12, y: 26),
+            CGPoint(x: 52.5 + 12, y: 78),
+        ])
+        #expect(layout.ribbons.allSatisfy { $0.end == CGPoint(x: 308 - 46 - 12, y: 52) })
+    }
+
+    @Test
+    func splitStrandsKeepTheSourceHueUntilTheyPart() {
+        let layout = PowerFlowRibbonLayout(
+            graph: graph(chargingSnapshot),
+            size: CGSize(width: 308, height: 104),
+            metrics: .compact
+        )
+        let mac = layout.ribbons[0]
+        let battery = layout.ribbons[1]
+
+        #expect(mac.blendStart == battery.blendStart)
+        #expect(mac.blendStart > 0.1 && mac.blendStart < 0.6)
+        #expect(mac.blendEnd == 1 && battery.blendEnd == 1)
+
+        // Where the colour starts to turn, the strokes have just stopped
+        // touching; a little earlier they still overlap.
+        let macCurve = FlowCurveGeometry(start: mac.start, end: mac.end)
+        let batteryCurve = FlowCurveGeometry(start: battery.start, end: battery.end)
+        func gap(_ x: CGFloat) -> CGFloat {
+            abs(macCurve.y(atX: x) - batteryCurve.y(atX: x))
+        }
+        let touching = (mac.width + battery.width) / 2
+        let parted = mac.start.x + (mac.end.x - mac.start.x) * mac.blendStart
+        #expect(abs(gap(parted) - touching) < 0.01)
+        #expect(gap(parted - 4) < touching)
+    }
+
+    @Test
+    func mergingStrandsTakeTheDestinationHueWhereTheyJoin() {
+        let layout = PowerFlowRibbonLayout(
+            graph: graph(batteryAssistSnapshot),
+            size: CGSize(width: 308, height: 104),
+            metrics: .compact
+        )
+
+        #expect(layout.ribbons.count == 2)
+        #expect(layout.ribbons.allSatisfy { $0.blendStart == 0 })
+        #expect(layout.ribbons[0].blendEnd == layout.ribbons[1].blendEnd)
+        #expect(layout.ribbons[0].blendEnd > 0.4 && layout.ribbons[0].blendEnd < 0.9)
+    }
+
+    @Test
+    func aLoneStrandTurnsColourAcrossItsWholeRun() {
+        let layout = PowerFlowRibbonLayout(
+            graph: graph(makeTelemetrySnapshot(
+                batteryCurrentA: 0,
+                batteryPowerW: 0,
+                adapterInputPowerW: 11.7,
+                systemLoadW: 11.7
+            )),
+            size: CGSize(width: 308, height: 60),
+            metrics: .compact
+        )
+
+        #expect(layout.ribbons.map(\.blendStart) == [0])
+        #expect(layout.ribbons.map(\.blendEnd) == [1])
     }
 
     @Test

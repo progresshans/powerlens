@@ -92,6 +92,7 @@ private struct SettingsForm: View {
     @Binding var rawHistoryWindow: String
     @Binding var longTermResolution: String
     @AppStorage(AppLanguage.storageKey) private var appLanguage = AppLanguage.system.rawValue
+    @AppStorage(AppearancePreference.storageKey) private var appearance = AppearancePreference.defaultValue
     @AppStorage(DockIconPreference.storageKey) private var showDockIcon = DockIconPreference.defaultValue
     @AppStorage(MenuBarDisplayStylePreference.storageKey) private var menuBarDisplayStyle = MenuBarDisplayStylePreference.defaultValue
     @AppStorage(NotificationPreference.storageKey) private var notificationsEnabled = NotificationPreference.defaultValue
@@ -156,6 +157,17 @@ private struct SettingsForm: View {
                 .labelsHidden()
             } label: {
                 rowLabel(L10n.text("language.title"))
+            }
+
+            LabeledContent {
+                Picker(L10n.text("appearance.title"), selection: $appearance) {
+                    ForEach(AppearancePreference.allCases) { option in
+                        Text(option.title).tag(option.rawValue)
+                    }
+                }
+                .labelsHidden()
+            } label: {
+                rowLabel(L10n.text("appearance.title"), L10n.text("appearance.detail"))
             }
         }
 

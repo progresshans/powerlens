@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DashboardBatteryPage: View {
     let snapshot: TelemetrySnapshot
+    var chargingExplanation: PowerStatusPresentation?
 
     var body: some View {
         let health = snapshot.chargeHealthPercent
@@ -16,6 +17,21 @@ struct DashboardBatteryPage: View {
                 subtitle: health.map { L10n.tr("battery.subtitle.capacity", Formatters.percent($0)) },
                 showsRefresh: false
             )
+
+            if let chargingExplanation {
+                Label {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(chargingExplanation.title).font(.headline)
+                        Text(chargingExplanation.subtitle).foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: chargingExplanation.capsuleSymbol)
+                        .foregroundStyle(LensPalette.charger)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            }
 
             capacityCard(snapshot)
 

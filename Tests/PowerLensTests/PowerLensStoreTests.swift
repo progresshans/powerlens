@@ -44,6 +44,46 @@ struct PowerLensStoreTests {
         withExtendedLifetime(subscription) {}
     }
 
+    @Test(arguments: [PowerSourceObservationReason.powerSourceChanged, .wake])
+    @MainActor
+    func sourceChangesCancelOnlyPendingPowerAlerts(reason: PowerSourceObservationReason) async throws {
+        let snapshot = makeTelemetrySnapshot(
+            batteryCurrentA: -0.6, batteryPowerW: 7.35, adapterInputPowerW: 19, systemLoadW: 26.35,
+            adapterMaxPowerW: 20, fullChargeCapacityMah: 4_000, batteryTemperatureC: 41
+        )
+        let store = PowerLensStore(
+            telemetryReader: SequenceTelemetryReader(snapshots: [snapshot]), historyStore: StubHistoryStore(),
+            energyModeReader: StubEnergyModeReader([.standard]), startsAutomatically: false,
+            powerStateConfiguration: .init(transientAssistGrace: 0, shortfallEvidenceConfirmation: 0)
+        )
+        let center = DiagnosticsNotifierTests.Center()
+        let notifier = DiagnosticsNotifier(center: center, enabled: { true })
+        let subscription = notifier.observe(store)
+        defer { subscription.cancel() }
+        await store.refreshOnce()
+        let original = store.diagnostics
+        let warning = try #require(original.first { $0.kind == .powerDeliveryShortfall })
+        let otherTitles = original.filter { $0.kind == .temperatureHigh || $0.kind == .batteryHealthWear }.map(\.title)
+        #expect(otherTitles.count == 2)
+        try #require(center.checks.count == 1)
+        store.receivePowerSourceObservation(.init(externalConnected: reason == .wake, observedAt: .now), reason: reason)
+        center.respond()
+        #expect(center.sent.map(\.content.title) == otherTitles)
+
+        // A cancelled submission cannot start the quiet period.
+        notifier.process(diagnostics: original)
+        center.respond()
+        #expect(center.sent.map(\.content.title) == otherTitles + [warning.title])
+
+        // A successful submission survives subsequent power changes.
+        notifier.process(diagnostics: original)
+        store.receivePowerSourceObservation(.init(externalConnected: true, observedAt: .now), reason: .wake)
+        center.respond()
+        notifier.process(diagnostics: original)
+        center.respond()
+        #expect(center.sent.map(\.content.title) == otherTitles + [warning.title])
+    }
+
     @Test
     @MainActor
     func repeatedMetadataEventsCoalesceAndCannotPublishAnOlderMode() async {
@@ -338,16 +378,25 @@ struct PowerLensStoreTests {
         withExtendedLifetime(store) {}
     }
 
-    @Test
+    @Test(arguments: [true, false])
     @MainActor
-    func refreshOnceUpdatesStateAndPersistsWhenRequested() async {
+    func refreshOnceUpdatesStateAndPersistsWhenRequested(pending: Bool) async {
         let snapshot = makeTelemetrySnapshot(
+            batteryCurrentA: -4.2 / 12.25,
             batteryPowerW: 4.2,
             adapterInputPowerW: 12.5,
             systemLoadW: 16.7,
-            chargingPolicyStatus: .manualLimit(targetPercent: 87)
+            chargingPolicyStatus: .manualLimit(targetPercent: 87),
+            portPowerOutputs: [
+                .init(portIndex: 1, watts: 3.8, voltageV: 5, currentA: 0.76, allocatedW: 5, deviceName: "Phone"),
+            ],
+            pendingPortOutputs: pending ? [.init(portIndex: 2, deviceName: "Hub")] : []
         )
-        let historicalSnapshot = snapshot.withChargingPolicyStatus(nil)
+        let historicalSnapshot = snapshot.historySnapshot
+        #expect(historicalSnapshot.portPowerOutputs == nil)
+        #expect(historicalSnapshot.pendingPortOutputs == nil)
+        #expect(historicalSnapshot.chargingPolicyStatus == nil)
+        #expect(historicalSnapshot.systemLoadW == 16.7)
         let historyStore = StubHistoryStore()
         let store = PowerLensStore(
             telemetryReader: StubTelemetryReader(result: TelemetryReadResult(snapshot: snapshot, activeEngine: .livePrecision)),
@@ -364,6 +413,8 @@ struct PowerLensStoreTests {
         #expect(store.lastRefreshAttemptAt == snapshot.timestamp.addingTimeInterval(60))
         #expect(store.telemetryHealth == .live)
         #expect(store.historyHealth == .available)
+        let split = await historyStore.lastPowerSplit
+        #expect(split == (pending ? nil : RecordedPowerSplit(systemW: 16.7, usbW: 3.8)))
         #expect(await historyStore.appendedSnapshots() == [historicalSnapshot])
     }
 
@@ -1403,9 +1454,9 @@ struct PowerLensStoreTests {
             telemetryReader: reader, historyStore: StubHistoryStore(),
             energySampler: sampler, startsAutomatically: false
         )
-        var publishedImpacts: [Double] = []
+        var publishedWatts: [Double] = []
         let subscription = store.$topEnergyApps.sink { apps in
-            publishedImpacts += apps.map(\.energyImpact)
+            publishedWatts += apps.map(\.watts)
         }
         store.setRefreshCadence(.interactive)
         let initial = Task { await store.refreshOnce(persistImmediately: false) }
@@ -1428,7 +1479,7 @@ struct PowerLensStoreTests {
         }
         await waitForEnergyApps(in: store)
         #expect(await sampler.sampleCount == 2)
-        #expect(publishedImpacts == [2])
+        #expect(publishedWatts == [2])
         withExtendedLifetime(subscription) {}
     }
 
@@ -1815,14 +1866,17 @@ private actor StubHistoryStore: HistoryStoring {
 
     private(set) var recentLoadCount = 0
 
-    func append(_ snapshot: TelemetrySnapshot) async throws {
+    private(set) var lastPowerSplit: RecordedPowerSplit?
+
+    func append(record: StoredTelemetrySample) async throws {
         if let appendGate {
             await appendGate.suspend()
         }
         if failAppend {
             throw StubHistoryError.writeFailed
         }
-        appended.append(snapshot)
+        appended.append(record.snapshot)
+        lastPowerSplit = record.powerSplit
         appendCount.update(appended.count)
     }
 
@@ -1999,6 +2053,6 @@ private actor CountingEnergySampler: ProcessEnergySampling {
         sampleCount += 1
         let sampleNumber = sampleCount
         if let gate { await gate.suspend() }
-        return [.init(appPath: "/Test.app", name: "Test", energyImpact: Double(sampleNumber))]
+        return [.init(appPath: "/Test.app", name: "Test", watts: Double(sampleNumber))]
     }
 }

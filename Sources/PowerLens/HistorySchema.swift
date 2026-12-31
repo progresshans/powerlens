@@ -134,6 +134,32 @@ enum HistorySchema {
         """,
     ]
 
+    /// Validate each pair before aggregation. json_type distinguishes booleans
+    /// from numbers even though json_extract converts true and false to 1 and 0.
+    /// The outer CASE keeps malformed payloads safe during writes and indexing.
+    static let usbOutputW = """
+        CASE WHEN json_valid(measurement_payload) THEN
+            CASE WHEN json_type(measurement_payload, '$.version') IN ('integer', 'real')
+                  AND json_extract(measurement_payload, '$.version') = 1
+                  AND json_type(measurement_payload, '$.usbOutputW') IN ('integer', 'real')
+                  AND system_load_mw >= 0
+                  AND (json_extract(measurement_payload, '$.usbOutputW') = 0 OR
+                       (json_extract(measurement_payload, '$.usbOutputW') > 0 AND
+                        json_extract(measurement_payload, '$.usbOutputW') < system_load_mw / 1000.0))
+                 THEN json_extract(measurement_payload, '$.usbOutputW') END
+        END
+        """
+
+    static let usbOutputIndexName = "telemetry_samples_usb_output_idx"
+
+    /// SQLite stores this form without IF NOT EXISTS or a trailing semicolon.
+    /// The index is rebuildable and can be maintained by older v5 writers.
+    static let usbOutputIndex = """
+        CREATE INDEX \(usbOutputIndexName)
+        ON telemetry_samples(ts, system_load_mw, \(usbOutputW))
+        WHERE \(usbOutputW) IS NOT NULL
+        """
+
     /// Older prerelease databases did not set `user_version`, so migrations
     /// are guarded by actual column presence rather than only a version number.
     static let columnMigrations = [

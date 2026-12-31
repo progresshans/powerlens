@@ -18,6 +18,9 @@ protocol TelemetryPlatformAccessing {
     func readPowerSourceDescription() -> [String: Any]
     func readAdapterDetails() -> [String: Any]
     func readBatteryRegistry() -> [String: Any]
+    /// Direct USB connections keyed by PowerOutDetails' PortIndex.
+    /// Nil means the registry scan failed, not that every port disconnected.
+    func readUSBConnectionsByPort() -> USBConnectionScan?
     func readEnvironment() -> TelemetryReadEnvironment
 }
 
@@ -40,6 +43,8 @@ enum PowerSourceDescriptionSelector {
 }
 
 struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
+    private let usbConnections = USBConnectionCache()
+
     func readPowerSourceDescription() -> [String: Any] {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
@@ -83,6 +88,64 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
         return dictionary
     }
 
+    func readUSBConnectionsByPort() -> USBConnectionScan? {
+        usbConnections.read { visit in
+            var iterator: io_iterator_t = 0
+            guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &iterator)
+                == KERN_SUCCESS else { return false }
+            guard iterator != 0 else { return true }
+            defer { IOObjectRelease(iterator) }
+
+            while case let device = IOIteratorNext(iterator), device != 0 {
+                defer { IOObjectRelease(device) }
+                var entryID: UInt64 = 0
+                guard IORegistryEntryGetRegistryEntryID(device, &entryID) == KERN_SUCCESS else { return false }
+                visit(entryID) { Self.usbDevice(device) }
+            }
+            return IOIteratorIsValid(iterator) != 0
+        }
+    }
+
+    private static func usbDeviceName(_ device: io_registry_entry_t) -> String? {
+        for key in ["USB Product Name", "kUSBProductString"] {
+            guard let raw = IORegistryEntryCreateCFProperty(device, key as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? String else { continue }
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { return name }
+        }
+        return nil
+    }
+
+    /// The controller's port-number matches PowerOutDetails.PortIndex. Only
+    /// the hub names a port. A power-only connection may have no matching
+    /// controller, so leave its output unnamed.
+    private static func usbDevice(_ device: io_registry_entry_t) -> USBConnectionCache.Device? {
+        var entry = device
+        IOObjectRetain(entry)
+        defer { IOObjectRelease(entry) }
+        // A Thunderbolt dock puts several PCI bridges between the two.
+        for _ in 0..<32 {
+            var parent: io_registry_entry_t = 0
+            guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS else {
+                return nil
+            }
+            IOObjectRelease(entry)
+            entry = parent
+            if IOObjectConformsTo(entry, "IOUSBHostDevice") != 0 {
+                return .behindHub
+            }
+            let type = IORegistryEntryCreateCFProperty(entry, "device_type" as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? Data
+            if type.map(USBPortDeviceNames.isPortController) == true {
+                let number = IORegistryEntryCreateCFProperty(entry, "port-number" as CFString, kCFAllocatorDefault, 0)?
+                    .takeRetainedValue() as? Data
+                guard let port = number.flatMap(USBPortDeviceNames.portNumber) else { return nil }
+                return .direct(port: port, name: usbDeviceName(device))
+            }
+        }
+        return nil
+    }
+
     func readEnvironment() -> TelemetryReadEnvironment {
         let frontmostApp = NSWorkspace.shared.frontmostApplication
         return TelemetryReadEnvironment(
@@ -93,6 +156,47 @@ struct SystemTelemetryPlatformAccess: TelemetryPlatformAccessing {
                 localizedName: frontmostApp?.localizedName
             )
         )
+    }
+}
+
+/// Registry entries live only for the current attachment. A hub can add a
+/// second speed interface later, while two phones can have the same name.
+/// Keep these transient IDs out of telemetry snapshots and history.
+struct USBPortConnection: Sendable {
+    // The registry ID identifies an attachment even before it has a name.
+    var devices: [UInt64: String?] = [:]
+
+    var label: String? {
+        let names = devices.values.compactMap { $0 }
+        return names.isEmpty ? nil : USBPortDeviceNames.label(names)
+    }
+
+    func sharesDevice(with previous: Self) -> Bool {
+        devices.keys.contains { previous.devices.keys.contains($0) }
+    }
+}
+
+/// Decodes the device-tree values that tie a USB device to its port.
+enum USBPortDeviceNames {
+    /// A port's own USB controller, or its PCI link to a Thunderbolt dock.
+    /// `device_type` is a NUL-terminated C string.
+    static func isPortController(_ data: Data) -> Bool {
+        ["usb-drd", "pci-c"].contains(String(decoding: data.prefix { $0 != 0 }, as: UTF8.self))
+    }
+
+    /// `port-number` is a little-endian 32-bit integer.
+    static func portNumber(_ data: Data) -> Int? {
+        guard data.count >= 4 else {
+            return nil
+        }
+        let value = data.prefix(4).enumerated().reduce(0) { $0 | Int($1.element) << (8 * $1.offset) }
+        return value > 0 ? value : nil
+    }
+
+    /// A USB 3 hub shows up once per speed, so repeated names are dropped.
+    /// Sorted, so the label does not change with the registry's order.
+    static func label(_ names: [String]) -> String {
+        Set(names).sorted().joined(separator: ", ")
     }
 }
 

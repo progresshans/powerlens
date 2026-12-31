@@ -33,7 +33,7 @@ Click the menu bar item for a quick check:
 - **Battery, maximum capacity, and temperature** at a glance.
 - **Apps using significant energy**, up to three, sampled only while the popover or Dashboard is open.
 - **Energy mode** (Automatic, Low Power, or High Power), with a shortcut to Battery settings.
-- **Details** on demand: capacities, cycles, voltage and current, and charger output.
+- **Show Details** lists battery capacities, cycles, voltage and current, charger output, and any reported USB-C output by port.
 
 The menu bar item itself comes in five styles: Detailed, Simple, Battery Icon, Percent Inside (the macOS 27 battery, with the level and charging state inside the icon), and Icon Only. In Low Power Mode the battery and the Detailed style's symbol turn yellow, as the battery does in macOS, and a red badge appears when not enough power is coming in.
 
@@ -66,7 +66,9 @@ PowerLens watches the power flow over time instead of reacting to every sample:
 | Not enough power coming in | The Mac keeps using more than comes in, and the battery covers the difference. PowerLens reports what it measures and does not guess whether the charger, cable, or dock is the cause. |
 | Running on battery | Shows the time left and what the Mac is using right now. |
 
-Charge limits and Optimized Battery Charging get their own statuses. You can also turn on notifications for when not enough power is coming in or the battery gets hot.
+When macOS reports why charging is paused, the popover and Dashboard explain the delay and show a completion estimate if available. At 100%, they can show that you requested a full charge or that macOS is checking the battery level. See [how PowerLens interprets charging decisions](docs/CHARGING_DECISIONS.md).
+
+Notifications are optional. PowerLens shows a warning in the app while a problem lasts. It sends one banner for a power shortfall, a warm battery or a worn battery, and another only after 30 minutes without that problem. A battery that goes from warm to hot sends one right away.
 
 ### Settings
 
@@ -74,7 +76,7 @@ Charge limits and Optimized Battery Charging get their own statuses. You can als
   <img src="docs/assets/screenshots/settings.png" width="720" alt="PowerLens Settings General pane with language, menu bar style previews, Dock, Open at Login, and notification options">
 </p>
 
-- **General**: language (English or Korean), menu bar style, Dock icon, Open at Login, and notifications.
+- **General**: language (English or Korean), appearance (System, Light, or Dark), menu bar style, Dock icon, Open at Login, and notifications.
 - **Measurement & History**: the measurement method (Automatic, Reliable, or More Precise) and how long history is kept.
 - **Updates**: Stable or Alpha channel and automatic update checks.
 
@@ -83,7 +85,13 @@ every part of the interface has something to display.</sub>
 
 ## How PowerLens Reads Power
 
-Power sensors on a Mac update at slightly different moments, so raw readings rarely add up. PowerLens calculates the displayed values from the system power reading, so charger, battery, and Mac power always balance and stay within the charger's rating. Hover over a value to see the original sensor readings and how it was calculated. History and diagnostics keep the original measurements.
+Power sensors on a Mac update at slightly different moments, so raw readings rarely add up. PowerLens uses the system power reading to balance the displayed flow and keeps the displayed charger input within its rating. Hover over a value to see the original sensor readings and how it was calculated.
+
+With **More Precise** active, the live flow separates power supplied to USB-C devices from the Mac's own use when the readings allow it. **USB Ports** combines the outputs into one strand. **Show Details** lists individual ports and available device names. A newly connected device usually shows its power within a few seconds. If your Mac has no live reading for a port, the device can show **Measuring** for up to 90 seconds until macOS reports one. A port without a USB data connection can still report power.
+
+The Dashboard and History charts open in **Overview**, which shows total system load including USB output. Choose **Mac · USB** to see the two separately. A sustained power warning also shows how much goes to USB devices. If that is more than the shortfall, PowerLens suggests powering them separately.
+
+Some hubs and other devices give no power reading. PowerLens then shows limits instead of exact values, and the separate charts stay blank. If the total is 24.3W and only one port reports 7.8W, you see **Mac ≤ 16.5W** and **USB Ports ≥ 7.8W**. A monitor, dock or hub that charges your Mac takes no power from it, so it does not cause this. The Mac card shows how many readings its hourly average used. Older and summarized history shows only the total.
 
 A reading PowerLens cannot get is shown as unknown, never as a healthy default. Battery power calculated from current and voltage is marked with `≈`.
 

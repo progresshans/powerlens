@@ -57,7 +57,7 @@ struct PowerStateTrackerTests {
         let established = tracker.resolve(calmSnapshot(at: 12))
 
         let transient = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 15,
                 isCharging: true,
                 batteryLevel: 81,
@@ -169,28 +169,28 @@ struct PowerStateTrackerTests {
         var tracker = PowerStateTracker(configuration: configuration)
 
         let first = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 0,
                 batteryLevel: 90,
                 policy: .manualLimit(targetPercent: 80)
             )
         )
         _ = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 10,
                 batteryLevel: 90,
                 policy: .manualLimit(targetPercent: 80)
             )
         )
         let beforeBoundary = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 14,
                 batteryLevel: 90,
                 policy: .manualLimit(targetPercent: 80)
             )
         )
         let confirmed = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 15,
                 batteryLevel: 90,
                 policy: .manualLimit(targetPercent: 80)
@@ -222,42 +222,42 @@ struct PowerStateTrackerTests {
         )
 
         _ = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 0,
                 batteryLevel: Double(targetPercent + 2),
                 policy: policy
             )
         )
         let established = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 15,
                 batteryLevel: Double(targetPercent + 2),
                 policy: policy
             )
         )
         let onePercentAbove = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 18,
                 batteryLevel: Double(targetPercent + 1),
                 policy: policy
             )
         )
         let reachedTarget = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 21,
                 batteryLevel: Double(targetPercent),
                 policy: policy
             )
         )
         let settling = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 35,
                 batteryLevel: Double(targetPercent),
                 policy: policy
             )
         )
         let settledWithoutHold = tracker.resolve(
-            assistSnapshot(
+            reductionSnapshot(
                 at: 36,
                 batteryLevel: Double(targetPercent),
                 policy: policy
@@ -292,10 +292,10 @@ struct PowerStateTrackerTests {
         var tracker = PowerStateTracker(configuration: configuration)
 
         _ = tracker.resolve(
-            assistSnapshot(at: 0, batteryLevel: 82)
+            reductionSnapshot(at: 0, batteryLevel: 82)
         )
         _ = tracker.resolve(
-            assistSnapshot(at: 15, batteryLevel: 82)
+            reductionSnapshot(at: 15, batteryLevel: 82)
         )
         let reachedTarget = tracker.resolve(
             calmSnapshot(at: 18, batteryLevel: 80)
@@ -404,7 +404,7 @@ struct PowerStateTrackerTests {
     }
 
     @Test
-    func optimizedActiveDoesNotBecomeAShortfallWithoutClearEvidence() {
+    func optimizedActiveDoesNotExcuseSustainedAssistWithAWorkingAdapter() {
         var tracker = PowerStateTracker(configuration: configuration)
         let policy = ObservedChargingPolicyStatus.optimizedCharging
 
@@ -415,21 +415,405 @@ struct PowerStateTrackerTests {
         let diagnostics = snapshot.diagnostics(resolvedState: resolved)
 
         #expect(resolved.managedChargingState == .optimizedActive)
-        #expect(resolved.powerDeliveryState == .normal)
-        #expect(resolved.confirmedShortfall == nil)
+        #expect(resolved.powerDeliveryState == .sustainedShortfall)
+        #expect(resolved.confirmedShortfall != nil)
         #expect(
             snapshot.statusHeadline(resolvedState: resolved)
-                == L10n.text("status.optimizedCharging.active")
+                == L10n.text("status.adapterBatteryAssist")
         )
         #expect(
-            !diagnostics.contains {
+            diagnostics.contains {
                 $0.kind == .powerDeliveryShortfall
             }
         )
     }
 
     @Test
-    func optimizedManagementWinsAtItsConfirmationBoundary() {
+    func optimizedDischargeBelowLimitNeverBecomesAShortfall() {
+        var tracker = PowerStateTracker(configuration: configuration)
+        let policy = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+
+        var snapshot = optimizedDischargeSnapshot(at: 0, policy: policy)
+        var resolved = tracker.resolve(snapshot)
+        #expect(resolved.powerDeliveryState == .normal)
+        #expect(
+            resolved.managedChargingState
+                == .limitConfigured(targetPercent: 90)
+        )
+
+        for seconds in stride(from: 10.0, through: 90.0, by: 10.0) {
+            snapshot = optimizedDischargeSnapshot(at: seconds, policy: policy)
+            resolved = tracker.resolve(snapshot)
+            #expect(resolved.powerDeliveryState == .normal)
+            #expect(resolved.confirmedShortfall == nil)
+        }
+
+        #expect(
+            resolved.managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+        #expect(resolved.externalPowerState == .connected)
+
+        let status = PowerStatusPresentation(
+            snapshot: snapshot,
+            resolvedState: resolved
+        )
+        #expect(status.tone == .charger)
+        #expect(status.capsuleTitle == L10n.text("capsule.connected"))
+        #expect(
+            status.title
+                == L10n.text("status.optimizedCharging.discharging")
+        )
+        #expect(
+            status.subtitle
+                == L10n.tr(
+                    "status.subheadline.optimizedCharging.discharging",
+                    Formatters.percent(90)
+                )
+        )
+
+        let diagnostics = snapshot.diagnostics(resolvedState: resolved)
+        #expect(
+            !diagnostics.contains { $0.kind == .powerDeliveryShortfall }
+        )
+        #expect(
+            PowerNotice.current(
+                snapshot: snapshot,
+                resolvedState: resolved,
+                diagnostics: snapshot.diagnosticsExcludingPrimaryStatus(
+                    diagnostics,
+                    resolvedState: resolved
+                )
+            ) == nil
+        )
+    }
+
+    @Test
+    func idleAdapterDischargeWithoutOptimizedChargingStillWarns() {
+        var tracker = PowerStateTracker(configuration: configuration)
+        let policy = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90
+        )
+
+        var resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 0, policy: policy)
+        )
+        for seconds in stride(from: 10.0, through: 30.0, by: 10.0) {
+            resolved = tracker.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: policy)
+            )
+        }
+
+        #expect(resolved.powerDeliveryState == .sustainedShortfall)
+        #expect(
+            resolved.managedChargingState
+                == .limitConfigured(targetPercent: 90)
+        )
+    }
+
+    @Test
+    func warningClearsOnceOptimizedChargingIsObservedUnderTheLimit() {
+        var tracker = PowerStateTracker(configuration: configuration)
+        let limitOnly = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90
+        )
+        let engaged = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+
+        var resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 0, policy: limitOnly)
+        )
+        for seconds in stride(from: 10.0, through: 30.0, by: 10.0) {
+            resolved = tracker.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: limitOnly)
+            )
+        }
+        #expect(resolved.powerDeliveryState == .sustainedShortfall)
+
+        // The warning leaves through the usual recovery confirmation.
+        resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 40, policy: engaged)
+        )
+        #expect(resolved.powerDeliveryState == .sustainedShortfall)
+        resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 50, policy: engaged)
+        )
+        #expect(resolved.powerDeliveryState == .normal)
+        resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 60, policy: engaged)
+        )
+        #expect(resolved.powerDeliveryState == .normal)
+        #expect(
+            resolved.managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+    }
+
+    @Test
+    func chargerThatStartsDeliveringWithoutKeepingUpWarnsOnceTheContextEnds() throws {
+        var tracker = PowerStateTracker(configuration: configuration)
+        let policy = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+
+        var resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 0, policy: policy)
+        )
+        for seconds in stride(from: 10.0, through: 30.0, by: 10.0) {
+            resolved = tracker.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: policy)
+            )
+        }
+        #expect(
+            resolved.managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+
+        // The charger starts delivering but cannot carry the Mac, so the
+        // battery still helps: optimized charging no longer explains it.
+        func strainedSnapshot(at seconds: TimeInterval) -> TelemetrySnapshot {
+            makeTelemetrySnapshot(
+                timestamp: date(seconds),
+                batteryLevel: 86,
+                batteryVoltageV: 12.4,
+                batteryCurrentA: -1.6,
+                batteryPowerW: 20,
+                adapterInputPowerW: 20,
+                systemLoadW: 40,
+                adapterMaxPowerW: 100,
+                chargingPolicyStatus: policy
+            )
+        }
+
+        var warnedAt: TimeInterval?
+        for seconds in stride(from: 40.0, through: 120.0, by: 5.0) {
+            resolved = tracker.resolve(strainedSnapshot(at: seconds))
+            if warnedAt == nil,
+               resolved.powerDeliveryState == .sustainedShortfall {
+                warnedAt = seconds
+            }
+        }
+
+        // The confirmed managed discharge keeps its context for a while,
+        // then the usual shortfall confirmation runs: the warning comes,
+        // about half a minute after the charger started delivering.
+        let warned = try #require(warnedAt)
+        #expect(warned - 40 <= 35, "warned \(warned - 40) s after the change")
+        #expect(resolved.powerDeliveryState == .sustainedShortfall)
+        #expect(
+            resolved.managedChargingState
+                == .limitConfigured(targetPercent: 90)
+        )
+    }
+
+    @Test
+    func briefUnknownOptimizedChargingResolvesLikeTheLastAnswer() {
+        let engaged = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+        let unknown = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: nil
+        )
+        var steady = PowerStateTracker(configuration: configuration)
+        var interrupted = PowerStateTracker(configuration: configuration)
+
+        // One query fails in the middle of the confirmation. Nothing the
+        // person sees may differ from a run where macOS answered every time.
+        for seconds in stride(from: 0.0, through: 40.0, by: 10.0) {
+            let policy = seconds == 10 ? unknown : engaged
+            let expected = steady.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: engaged)
+            )
+            let actual = interrupted.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: policy)
+            )
+            #expect(actual == expected, "at \(seconds) s")
+        }
+        #expect(
+            interrupted.resolve(
+                optimizedDischargeSnapshot(at: 50, policy: engaged)
+            ).managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+    }
+
+    /// A step in a charging-policy read sequence: the observed policy at a
+    /// moment, and the policy the tracker should explain that sample with.
+    private struct PolicyStep {
+        let seconds: TimeInterval
+        let observed: ObservedChargingPolicyStatus
+        let effective: ObservedChargingPolicyStatus?
+    }
+
+    /// Feeds `steps` to a new tracker and checks the policy it explains each
+    /// sample with.
+    private func expectEffectivePolicies(
+        _ steps: [PolicyStep],
+        in name: String,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        var tracker = PowerStateTracker(configuration: configuration)
+        for step in steps {
+            #expect(
+                tracker.resolveEffectivePolicy(step.observed, at: date(step.seconds))
+                    == step.effective,
+                "\(name), at \(step.seconds) s",
+                sourceLocation: sourceLocation
+            )
+        }
+    }
+
+    @Test(arguments: [
+        "partial, then complete failures",
+        "complete, then partial failures",
+        "alternating failures",
+        "a known answer restarts the grace",
+    ])
+    func optimizedChargingAnswerNeverOutlivesTheGraceFromItsFirstFailure(case name: String) {
+        let engaged = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+        let unknown = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: nil
+        )
+        let steps: [PolicyStep]
+        switch name {
+        case "partial, then complete failures":
+            // The answer goes missing at 10 s, so it holds until 25 s. The
+            // limit itself is unreadable from 20 s, so it holds until 35 s.
+            steps = [
+                PolicyStep(seconds: 0, observed: engaged, effective: engaged),
+                PolicyStep(seconds: 10, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 20, observed: .unavailable, effective: engaged),
+                PolicyStep(seconds: 30, observed: .unavailable, effective: unknown),
+                PolicyStep(seconds: 40, observed: .unavailable, effective: nil),
+            ]
+        case "complete, then partial failures":
+            steps = [
+                PolicyStep(seconds: 0, observed: engaged, effective: engaged),
+                PolicyStep(seconds: 10, observed: .unavailable, effective: engaged),
+                PolicyStep(seconds: 20, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 30, observed: unknown, effective: unknown),
+            ]
+        case "alternating failures":
+            // Each kind is short, but the answer has been missing since 5 s.
+            steps = [
+                PolicyStep(seconds: 0, observed: engaged, effective: engaged),
+                PolicyStep(seconds: 5, observed: .unavailable, effective: engaged),
+                PolicyStep(seconds: 10, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 15, observed: .unavailable, effective: engaged),
+                PolicyStep(seconds: 20, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 25, observed: .unavailable, effective: unknown),
+                PolicyStep(seconds: 30, observed: unknown, effective: unknown),
+            ]
+        case "a known answer restarts the grace":
+            steps = [
+                PolicyStep(seconds: 0, observed: engaged, effective: engaged),
+                PolicyStep(seconds: 10, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 20, observed: engaged, effective: engaged),
+                PolicyStep(seconds: 30, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 40, observed: unknown, effective: engaged),
+                PolicyStep(seconds: 50, observed: unknown, effective: unknown),
+            ]
+        default:
+            Issue.record("No steps for \"\(name)\"")
+            return
+        }
+
+        expectEffectivePolicies(steps, in: name)
+    }
+
+    @Test
+    func anOptimizedChargingAnswerIsNeverReusedForAnotherLimit() {
+        let engaged = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+        let unknownAt80 = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 80,
+            optimizedChargingEngaged: nil
+        )
+        let unknownAt90 = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: nil
+        )
+
+        // The answer for 90 % says nothing about 80 %. Back at 90 %, still
+        // within the grace from 10 s, the earlier answer is gone too.
+        expectEffectivePolicies([
+            PolicyStep(seconds: 0, observed: engaged, effective: engaged),
+            PolicyStep(seconds: 10, observed: unknownAt80, effective: unknownAt80),
+            PolicyStep(seconds: 20, observed: unknownAt90, effective: unknownAt90),
+        ], in: "a different limit")
+        // A limit turned off and on again starts without an answer.
+        expectEffectivePolicies([
+            PolicyStep(seconds: 0, observed: engaged, effective: engaged),
+            PolicyStep(seconds: 10, observed: .inactive, effective: .inactive),
+            PolicyStep(seconds: 20, observed: unknownAt90, effective: unknownAt90),
+        ], in: "the limit turned off")
+    }
+
+    @Test
+    func optimizedChargingThatStaysUnknownStopsExplainingAfterTheGrace() {
+        var tracker = PowerStateTracker(configuration: configuration)
+        let engaged = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: true
+        )
+        let unknown = ObservedChargingPolicyStatus.manualLimit(
+            targetPercent: 90,
+            optimizedChargingEngaged: nil
+        )
+
+        var resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 0, policy: engaged)
+        )
+        for seconds in stride(from: 10.0, through: 30.0, by: 10.0) {
+            resolved = tracker.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: engaged)
+            )
+        }
+        #expect(
+            resolved.managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+
+        // macOS stops answering from 40 s. Within the grace the last answer
+        // still holds.
+        resolved = tracker.resolve(
+            optimizedDischargeSnapshot(at: 40, policy: unknown)
+        )
+        #expect(
+            resolved.managedChargingState
+                == .optimizedDischarging(limitPercent: 90)
+        )
+        #expect(resolved.powerDeliveryState == .normal)
+
+        // After it, unknown explains nothing, and the warning comes back.
+        for seconds in stride(from: 50.0, through: 150.0, by: 10.0) {
+            resolved = tracker.resolve(
+                optimizedDischargeSnapshot(at: seconds, policy: unknown)
+            )
+        }
+        #expect(
+            resolved.managedChargingState
+                == .limitConfigured(targetPercent: 90)
+        )
+        #expect(resolved.powerDeliveryState == .sustainedShortfall)
+    }
+
+    @Test
+    func workingAdapterWarnsAtTheOptimizedConfirmationBoundary() {
         var tracker = PowerStateTracker(configuration: configuration)
         let policy = ObservedChargingPolicyStatus.optimizedCharging
 
@@ -451,8 +835,8 @@ struct PowerStateTrackerTests {
                 == .transientBatteryAssist
         )
         #expect(boundary.managedChargingState == .optimizedActive)
-        #expect(boundary.powerDeliveryState == .normal)
-        #expect(boundary.confirmedShortfall == nil)
+        #expect(boundary.powerDeliveryState == .sustainedShortfall)
+        #expect(boundary.confirmedShortfall != nil)
     }
 
     @Test
@@ -483,7 +867,7 @@ struct PowerStateTrackerTests {
     }
 
     @Test
-    func optimizedShortfallWaitsForConfirmedRecoveryWhenCapacityIsMissing() {
+    func aMissingRatingAloneCannotEndAnOptimizedShortfall() {
         var tracker = PowerStateTracker(configuration: configuration)
 
         func snapshot(
@@ -513,7 +897,7 @@ struct PowerStateTrackerTests {
         let beforeRecovery = tracker.resolve(
             snapshot(at: 23, adapterMaxPowerW: nil)
         )
-        let recovered = tracker.resolve(
+        let stillAssisting = tracker.resolve(
             snapshot(at: 24, adapterMaxPowerW: nil)
         )
 
@@ -528,8 +912,8 @@ struct PowerStateTrackerTests {
             firstUncertain.confirmedShortfall
                 == confirmed.confirmedShortfall
         )
-        #expect(recovered.powerDeliveryState == .normal)
-        #expect(recovered.confirmedShortfall == nil)
+        #expect(stillAssisting.powerDeliveryState == .sustainedShortfall)
+        #expect(stillAssisting.confirmedShortfall == confirmed.confirmedShortfall)
     }
 
     @Test
@@ -915,13 +1299,21 @@ struct PowerStateTrackerTests {
         )
     }
 
+    private func reductionSnapshot(
+        at seconds: TimeInterval,
+        isCharging: Bool = false,
+        batteryLevel: Double,
+        policy: ObservedChargingPolicyStatus = .manualLimit(targetPercent: 80)
+    ) -> TelemetrySnapshot {
+        assistSnapshot(at: seconds, isCharging: isCharging, batteryLevel: batteryLevel, policy: policy, input: 0.1)
+    }
+
     private func assistSnapshot(
         at seconds: TimeInterval,
         isCharging: Bool = false,
         batteryLevel: Double = 80,
-        policy: ObservedChargingPolicyStatus = .manualLimit(
-            targetPercent: 80
-        )
+        policy: ObservedChargingPolicyStatus = .manualLimit(targetPercent: 80),
+        input: Double = 20
     ) -> TelemetrySnapshot {
         makeTelemetrySnapshot(
             timestamp: date(seconds),
@@ -929,8 +1321,8 @@ struct PowerStateTrackerTests {
             isCharging: isCharging,
             batteryCurrentA: -1.5,
             batteryPowerW: 18,
-            adapterInputPowerW: 20,
-            systemLoadW: 38,
+            adapterInputPowerW: input,
+            systemLoadW: input + 18,
             adapterMaxPowerW: 96,
             chargingPolicyStatus: policy
         )
@@ -1042,6 +1434,25 @@ struct PowerStateTrackerTests {
             systemLoadW: 20,
             adapterMaxPowerW: 96,
             chargingPolicyStatus: .manualLimit(targetPercent: 80)
+        )
+    }
+
+    /// Readings from a MacBook Pro on macOS 27.2.1 with a 90% limit, shortly
+    /// after a 100 W charger was reconnected at 88%.
+    private func optimizedDischargeSnapshot(
+        at seconds: TimeInterval,
+        policy: ObservedChargingPolicyStatus
+    ) -> TelemetrySnapshot {
+        makeTelemetrySnapshot(
+            timestamp: date(seconds),
+            batteryLevel: 86,
+            batteryVoltageV: 12.41,
+            batteryCurrentA: -0.656,
+            batteryPowerW: 8.14,
+            adapterInputPowerW: 0.13,
+            systemLoadW: 8.27,
+            adapterMaxPowerW: 100,
+            chargingPolicyStatus: policy
         )
     }
 

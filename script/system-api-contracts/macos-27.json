@@ -78,6 +78,63 @@
             ]
           }
         ]
+      },
+      {
+        "name": "smartChargingDecision",
+        "availabilityRule": "allOrNone",
+        "methods": [
+          {
+            "selector": "smartChargingUIState:chargeLimit:chargingOverrideAllowed:withError:",
+            "dispatch": "instanceMethod",
+            "expectedReturnTypes": [
+              "B"
+            ],
+            "expectedArgumentTypes": [
+              "@",
+              ":",
+              "^Q",
+              "^Q",
+              "^B",
+              "^@"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "smartChargingStateName",
+        "availabilityRule": "allOrNone",
+        "methods": [
+          {
+            "selector": "stringForSmartChargingUIState:",
+            "dispatch": "classMethod",
+            "expectedReturnTypes": [
+              "@"
+            ],
+            "expectedArgumentTypes": [
+              "@",
+              ":",
+              "Q"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "chargeCompletionEstimate",
+        "availabilityRule": "allOrNone",
+        "methods": [
+          {
+            "selector": "fullChargeDeadline:",
+            "dispatch": "instanceMethod",
+            "expectedReturnTypes": [
+              "@"
+            ],
+            "expectedArgumentTypes": [
+              "@",
+              ":",
+              "^@"
+            ]
+          }
+        ]
       }
     ],
     "runtimePolicies": {
@@ -315,6 +372,20 @@
           "presence": "optional"
         },
         {
+          "path": "PowerOutDetails",
+          "allowedTypes": [
+            "array"
+          ],
+          "presence": "optional"
+        },
+        {
+          "path": "PortControllerInfo",
+          "allowedTypes": [
+            "array"
+          ],
+          "presence": "optional"
+        },
+        {
           "path": "PowerTelemetryData.BatteryPower",
           "allowedTypes": [
             "number"
@@ -407,6 +478,54 @@
         },
         {
           "key": "TB2T",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D1JV",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D1JI",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D2JV",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D2JI",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D3JV",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D3JI",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D4JV",
+          "expectedDataType": "flt ",
+          "expectedDataSize": 4,
+          "presence": "optional"
+        },
+        {
+          "key": "D4JI",
           "expectedDataType": "flt ",
           "expectedDataSize": 4,
           "presence": "optional"
