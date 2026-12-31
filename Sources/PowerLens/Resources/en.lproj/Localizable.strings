@@ -366,7 +366,7 @@
 "insights.health.empty" = "Battery health history builds up as capacity readings change over days and weeks.";
 
 "notifications.toggle" = "Notifications";
-"notifications.description" = "Get notified when not enough power is coming in or the battery gets hot";
+"notifications.description" = "Get notified when not enough power is coming in or the battery gets warm";
 "insights.export" = "Export";
 "insights.export.failed.title" = "Could Not Export History";
 "insights.export.noSamples" = "There’s no saved history in this range to export.";

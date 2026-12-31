@@ -68,7 +68,7 @@ PowerLens watches the power flow over time instead of reacting to every sample:
 
 When macOS reports why charging is paused, the popover and Dashboard explain the delay and show a completion estimate if available. At 100%, they can show that you requested a full charge or that macOS is checking the battery level. See [how PowerLens interprets charging decisions](docs/CHARGING_DECISIONS.md).
 
-Notifications are optional. PowerLens shows a power warning in the app while a shortfall lasts. It sends one banner and waits for 30 minutes without a confirmed shortfall before sending another. Temperature and battery health alerts are independent.
+Notifications are optional. PowerLens shows a warning in the app while a problem lasts. It sends one banner for a power shortfall, a warm battery or a worn battery, and another only after 30 minutes without that problem. A battery that goes from warm to hot sends one right away.
 
 ### Settings
 
