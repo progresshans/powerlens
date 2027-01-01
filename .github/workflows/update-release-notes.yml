@@ -1,0 +1,143 @@
+name: Update Release Notes
+
+# Replaces the notes of the published stable version on its release page and in
+# the update window, with the text from CHANGELOG.md on main. The app, its
+# signature and the alpha feed stay as published.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Stable version that the update feed serves now, without the leading v, for example 0.9.8."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-release-notes
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  POWERLENS_FEED_BASE_URL: https://progresshans.github.io/powerlens
+
+jobs:
+  prepare:
+    name: Prepare Notes
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Require the main branch
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "run this workflow from main, not from $GITHUB_REF" >&2
+            exit 2
+          fi
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Prepare notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./script/prepare_notes_update.sh \
+            "$VERSION" \
+            "$RUNNER_TEMP/powerlens-notes"
+
+      - name: Show the notes that need approval
+        run: |
+          {
+            printf '# New notes for PowerLens %s\n\n' "$VERSION"
+            cat "$RUNNER_TEMP/powerlens-notes/update-notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload prepared notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: powerlens-notes-${{ github.run_id }}
+          path: ${{ runner.temp }}/powerlens-notes
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 14
+
+  approve:
+    name: Approve Notes
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment: release-approval
+
+    steps:
+      - name: Record approved notes
+        run: |
+          printf 'Approved new notes for %s at %s\n' "$VERSION" "$GITHUB_SHA"
+
+  publish:
+    name: Publish Notes
+    needs: approve
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pages: write
+      id-token: write
+    # Shared with the release workflow, so that only one of them changes the
+    # feeds at a time.
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+      queue: max
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Download prepared notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: powerlens-notes-${{ github.run_id }}
+          path: ${{ runner.temp }}/powerlens-notes
+
+      - name: Confirm that the live feeds have not changed
+        run: |
+          set -euo pipefail
+
+          for feed in appcast.xml appcast-alpha.xml; do
+            curl \
+              --fail \
+              --silent \
+              --show-error \
+              --location \
+              --retry 3 \
+              --retry-all-errors \
+              --connect-timeout 15 \
+              --max-time 60 \
+              --output "$RUNNER_TEMP/$feed" \
+              "$POWERLENS_FEED_BASE_URL/$feed?powerlens-notes=$(date +%s)"
+            if ! cmp "$RUNNER_TEMP/$feed" "$RUNNER_TEMP/powerlens-notes/live/$feed"; then
+              echo "$feed changed after these notes were prepared; run the workflow again" >&2
+              exit 1
+            fi
+          done
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/powerlens-notes/pages
+
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Update the release page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit "v$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --notes-file "$RUNNER_TEMP/powerlens-notes/release-body.md"

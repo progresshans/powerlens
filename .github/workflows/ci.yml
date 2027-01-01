@@ -63,6 +63,7 @@ jobs:
             script/build_and_run.sh \
             script/generate_release_notes.sh \
             script/package_release.sh \
+            script/prepare_notes_update.sh \
             script/publish_github_release.sh \
             script/reserve_release_tag.sh \
             script/resolve_release_metadata.sh \
