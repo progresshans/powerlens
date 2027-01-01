@@ -52,3 +52,12 @@ Use this checklist for stable and alpha releases. Merging into `develop` does no
 - [ ] Download the published assets and verify their checksums.
 - [ ] Confirm the stable or alpha appcast serves the new item while the other channel remains intact.
 - [ ] Perform an installed-app update check against the published feed, and confirm the update window shows that version's release notes and that their links open.
+
+## Correcting Published Notes
+
+The notes of the stable version that the feed serves now can be corrected without a new release. The app, its signature and the alpha feed stay as published.
+
+- [ ] Edit that version's section in `CHANGELOG.md` and bring the change to `main`.
+- [ ] Run the Update Release Notes workflow from `main` with that version, or use `gh workflow run update-release-notes.yml --ref main -f version=<version>`.
+- [ ] Read the new text in the run summary, then approve the `release-approval` environment.
+- [ ] Confirm that the release page shows the new text and that only the notes changed in the stable appcast.
